@@ -217,6 +217,17 @@ if (is_post()) {
             log_edits('client', $id, $data['client_name'] . ' · ' . $data['company_name'], $histChanges, $id);
         }
         audit_log('client_updated', 'id=' . $id);
+        // v2.4 (PDF): purane owner ko notification — sirf client NAME, number nahi dikhega.
+        if ((int)$client['assigned_user_id'] !== (int)$data['assigned']
+            && (int)$client['assigned_user_id'] > 0
+            && function_exists('rp_notify_user')) {
+            $newUname = find_user((int)$data['assigned'])['username'] ?? 'kisi aur user';
+            rp_notify_user((int)$client['assigned_user_id'],
+                'Client assign change',
+                'Aapka client "' . $data['client_name'] . '" ab ' . $newUname . ' ko assign kar diya gaya hai.',
+                'clients', 'client_assign');
+            audit_log('client_reassigned_notif', 'id=' . $id . ' from=' . (int)$client['assigned_user_id'] . ' to=' . (int)$data['assigned']);
+        }
         flash('success', 'Client details update ho gayi.');
         clear_old();
         redirect_to(url('client', ['id' => $id]));
@@ -281,10 +292,11 @@ $statusFilter = q('status');
 $assignedFilter = (int)q('assigned', '0');
 $seeAllClients = can_view_all_clients();   // Admin + Editor
 
-// DATA ISOLATION: plain member sirf apne clients (server-side force)
-$isTlRole = (($me['role'] ?? '') === 'Team Leader');
-if (!$seeAllClients && !$isTlRole) {
-    $assignedFilter = (int)$me['id'];
+// DATA ISOLATION (v2.4 PDF scope): Admin/Manager/Technical/HR = sab (HR view-only),
+// Team Leader = sirf apni team, Team Member = sirf apne. Server-side force.
+$clientScopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('clients.view_all') : [];
+if ($assignedFilter && $clientScopeIds && !in_array($assignedFilter, $clientScopeIds, true)) {
+    $assignedFilter = 0;
 } elseif ($assignedFilter && !find_user($assignedFilter)) {
     $assignedFilter = 0;
 }
@@ -308,35 +320,58 @@ if ($assignedFilter) {
     $where[] = "c.assigned_user_id = ?";
     $args[] = $assignedFilter;
 }
-// ROLE SCOPE — Manager/Tech/HR/Admin = sab, Team Leader = apni team, Member = apna
-if (function_exists('rp_scope_sql')) {
-    [$scSql, $scArgs] = rp_scope_sql('c.assigned_user_id');
+// ROLE SCOPE — view scope (PDF table): HR sab dekhega (view-only), TL sirf team, Member sirf apna
+if (function_exists('rp_view_scope_sql')) {
+    [$scSql, $scArgs] = rp_view_scope_sql('c.assigned_user_id', 'clients.view_all');
     if ($scArgs) { $where[] = $scSql; foreach ($scArgs as $v) $args[] = $v; }
 }
-// FOLLOW-UP HIDE — jiska follow-up future me hai wo list se hat jaye (Admin ko sab dikhe)
-$hideFollow = q('follow', '') !== 'all';
-if ($hideFollow && function_exists('rp_follow_hide_sql')) {
-    $where[] = rp_follow_hide_sql('c');
+
+/* FOLLOW-UP VIEWS (PDF v2.4)
+   - default      : future follow-up wale SABSE NEECHE (hide nahi), due wale sabse upar
+   - follow=future: sirf future follow-ups (time ke hisaab se)
+   - follow=due   : sirf due follow-ups
+   - follow=all   : sab (default jaisa hi) */
+$followView = (string)q('follow', '');
+if (!in_array($followView, ['future', 'due', 'all'], true)) $followView = '';
+$nowStr = now();
+$maxExpr = function_exists('rp_follow_max_expr') ? rp_follow_max_expr('c') : "''";
+$baseSort = match ($sort) {
+    'oldest' => 'c.created_at ASC',
+    'name' => 'c.client_name ASC',
+    'status' => 'c.status ASC, c.created_at DESC',
+    default => 'c.created_at DESC',
+};
+if ($followView === 'future') {
+    $where[] = "{$maxExpr} > '{$nowStr}'";
+    $orderSql = "{$maxExpr} ASC, {$baseSort}";
+} elseif ($followView === 'due') {
+    $where[] = "{$maxExpr} <> '' AND {$maxExpr} <= '{$nowStr}'";
+    $orderSql = "{$maxExpr} ASC, {$baseSort}";
+} else {
+    if ($followView !== 'all' && function_exists('rp_follow_hide_sql')) {
+        $where[] = rp_follow_hide_sql('c');   // 'hide' mode me hi asar; 'bottom' me 1=1
+    }
+    $followTop = function_exists('rp_follow_due') && setting('rp_follow_sort_top', '1') === '1'
+        && (!function_exists('rp_follow_mode') || rp_follow_mode() !== 'off');
+    $orderSql = $followTop
+        ? "(CASE WHEN {$maxExpr} <> '' AND {$maxExpr} <= '{$nowStr}' THEN 0 WHEN {$maxExpr} > '{$nowStr}' THEN 2 ELSE 1 END) ASC, {$baseSort}"
+        : $baseSort;
 }
 $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
-// DUE follow-ups sabse upar, phir normal sort
-$followTop = function_exists('rp_follow_due') && setting('rp_follow_sort_top', '1') === '1';
-$orderSql = $followTop
-    ? "(CASE WHEN EXISTS (SELECT 1 FROM client_remarks fr2 WHERE fr2.client_id = c.id
-          AND fr2.next_follow_at IS NOT NULL AND fr2.next_follow_at <> ''
-          AND fr2.next_follow_at <= '" . now() . "') THEN 0 ELSE 1 END) ASC, " . match ($sort) {
-        'oldest' => 'c.created_at ASC',
-        'name' => 'c.client_name ASC',
-        'status' => 'c.status ASC, c.created_at DESC',
-        default => 'c.created_at DESC',
-    }
-    : match ($sort) {
-        'oldest' => 'c.created_at ASC',
-        'name' => 'c.client_name ASC',
-        'status' => 'c.status ASC, c.created_at DESC',
-        default => 'c.created_at DESC',
-    };
+// Future/Due follow-up counts (toolbar badges ke liye, scope ke hisaab se)
+$followCounts = ['future' => 0, 'due' => 0];
+try {
+    [$fcSql, $fcArgs] = function_exists('rp_view_scope_sql')
+        ? rp_view_scope_sql('c.assigned_user_id', 'clients.view_all') : ['1=1', []];
+    $fcWhere = ($fcSql === '1=1') ? '' : "WHERE {$fcSql}";
+    $fcStmt = db()->prepare("SELECT SUM(CASE WHEN {$maxExpr} > ? THEN 1 ELSE 0 END) AS f,
+            SUM(CASE WHEN {$maxExpr} <> '' AND {$maxExpr} <= ? THEN 1 ELSE 0 END) AS d
+            FROM clients c {$fcWhere}");
+    $fcStmt->execute(array_merge([$nowStr, $nowStr], $fcArgs));
+    $fcRow = $fcStmt->fetch();
+    if ($fcRow) { $followCounts['future'] = (int)$fcRow['f']; $followCounts['due'] = (int)$fcRow['d']; }
+} catch (Throwable $e) {}
 
 /* v2.3 — Mobile search: number poore CRM me kahin bhi ho, owner dikhna chahiye */
 $mobileHit = null;
@@ -360,13 +395,13 @@ $offset = ($pageNum - 1) * $perPage;
 
 if ($view === 'board') {
     // Pipeline board me saare matching clients (pagination nahi)
-    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name FROM clients c
+    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
         LEFT JOIN users u ON u.id = c.assigned_user_id
         {$whereSql} ORDER BY {$orderSql}");
     $stmt->execute($args);
     $clients = $stmt->fetchAll();
 } else {
-    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name FROM clients c
+    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
         LEFT JOIN users u ON u.id = c.assigned_user_id
         {$whereSql} ORDER BY {$orderSql} LIMIT {$perPage} OFFSET {$offset}");
     $stmt->execute($args);
@@ -374,22 +409,24 @@ if ($view === 'board') {
 }
 
 $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY username ASC")->fetchAll();
+if ($clientScopeIds) {
+    $allUsers = array_values(array_filter($allUsers, fn($u) => in_array((int)$u['id'], $clientScopeIds, true)));
+}
 $statuses = status_list();
 
-// Summary (role ke hisaab se scoped)
+// Summary (role ke hisaab se scoped — v2.4 PDF scope)
 $statusCounts = [];
-if ($seeAllClients) {
-    foreach (db()->query("SELECT status, COUNT(*) c FROM clients GROUP BY status")->fetchAll() as $r) $statusCounts[$r['status']] = (int)$r['c'];
-} else {
-    $stmtSc = db()->prepare("SELECT status, COUNT(*) c FROM clients WHERE assigned_user_id = ? GROUP BY status");
-    $stmtSc->execute([(int)$me['id']]);
-    foreach ($stmtSc->fetchAll() as $r) $statusCounts[$r['status']] = (int)$r['c'];
-}
+[$sumSql, $sumArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('assigned_user_id', 'clients.view_all') : ['1=1', []];
+$stmtSc = db()->prepare("SELECT status, COUNT(*) c FROM clients WHERE {$sumSql} GROUP BY status");
+$stmtSc->execute($sumArgs);
+foreach ($stmtSc->fetchAll() as $r) $statusCounts[$r['status']] = (int)$r['c'];
 $grandTotal = array_sum($statusCounts);
 
 $baseParams = array_filter([
     'q' => $q, 'status' => $statusFilter, 'assigned' => $assignedFilter ?: null,
     'sort' => $sort !== 'newest' ? $sort : null, 'view' => $view !== 'table' ? $view : null,
+    'follow' => $followView !== '' ? $followView : null,
 ], fn($v) => $v !== null && $v !== '');
 
 $oldData = old();
@@ -509,6 +546,14 @@ require __DIR__ . '/../partials/header.php';
   <?php endif; ?>
 </form>
 
+<?php $fvParams = $baseParams; unset($fvParams['follow']); ?>
+<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  <a class="btn btn-sm <?= $followView === '' || $followView === 'all' ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e(url('clients', $fvParams)) ?>"><?= icon('clients', 14) ?> All Clients</a>
+  <a class="btn btn-sm <?= $followView === 'future' ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e(url('clients', array_merge($fvParams, ['follow' => 'future']))) ?>"><?= icon('clock', 14) ?> Future Follow-ups (<?= (int)$followCounts['future'] ?>)</a>
+  <a class="btn btn-sm <?= $followView === 'due' ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e(url('clients', array_merge($fvParams, ['follow' => 'due']))) ?>" style="<?= $followCounts['due'] > 0 && $followView !== 'due' ? 'border-color:var(--red);color:var(--red)' : '' ?>"><?= icon('bell', 14) ?> Due Follow-ups (<?= (int)$followCounts['due'] ?>)</a>
+  <?php if ($followView === 'future'): ?><span class="text-xs text-muted" style="align-self:center">Future follow-up wale clients yahan hain — koi bhi dekh sakta hai, status bhi. Time aate hi ye normal list me upar aa jayenge.</span><?php endif; ?>
+</div>
+
 <?php if ($view === 'board'): ?>
   <!-- ================= Board view ================= -->
   <div class="kanban">
@@ -526,8 +571,11 @@ require __DIR__ . '/../partials/header.php';
             <a class="kanban-card" href="<?= e(url('client', ['id' => $c['id']])) ?>">
               <div class="k-name"><?= e($c['client_name']) ?></div>
               <div class="k-company"><?= e($c['company_name'] !== '' ? $c['company_name'] : '—') ?></div>
+              <?php if (!empty($c['follow_at'])): $fDueK = $c['follow_at'] <= now(); ?>
+                <div class="text-xs" style="color:<?= $fDueK ? 'var(--red)' : 'var(--amber, #d97706)' ?>;font-weight:600;margin-bottom:4px"><?= icon('clock', 11) ?> <?= $fDueK ? 'Follow-up DUE' : 'Follow-up' ?>: <?= e(date('d M, h:i A', strtotime((string)$c['follow_at']))) ?></div>
+              <?php endif; ?>
               <div class="k-foot">
-                <span class="avatar avatar-xs" style="background: <?= e(avatar_color($c['assigned_name'] ?: 'user')) ?>" title="<?= e($c['assigned_name'] ?: 'Unassigned') ?>"><?= e(initials($c['assigned_name'] ?: 'U')) ?></span>
+                <?= avatar_html(['username' => ($c['assigned_name'] ?: 'User'), 'photo' => $c['assigned_photo'] ?? ''], 'avatar-xs') ?>
                 <span class="k-plan"><?= e($c['plan'] !== '' ? mb_strimwidth($c['plan'], 0, 18, '…') : 'No plan') ?></span>
               </div>
             </a>
@@ -565,6 +613,9 @@ require __DIR__ . '/../partials/header.php';
             <td>
               <span class="pill" style="--c: <?= e(status_color($c['status'])) ?>"><?= e($c['status']) ?></span>
               <?php if (client_lock_active($c)): ?><span class="text-xs text-muted" title="<?= e(final_status_name()) ?> = final, status locked" style="margin-left:4px"><?= icon('lock', 11) ?></span><?php endif; ?>
+              <?php if (!empty($c['follow_at'])): $fDue = $c['follow_at'] <= now(); ?>
+                <span class="pill" title="<?= $fDue ? 'Follow-up ka time aa gaya' : 'Future follow-up — time aane par upar aa jayega' ?>" style="--c:<?= $fDue ? '#dc2626' : '#d97706' ?>;margin-left:4px"><?= icon('clock', 11) ?> <?= $fDue ? 'Due' : 'Follow-up' ?>: <?= e(date('d M, h:i A', strtotime((string)$c['follow_at']))) ?></span>
+              <?php endif; ?>
             </td>
             <td>
               <a class="user-cell" href="<?= e(url('client', ['id' => $c['id']])) ?>" style="color:inherit">
@@ -584,7 +635,7 @@ require __DIR__ . '/../partials/header.php';
             <?php if ($seeAllClients): ?>
               <td class="nowrap">
                 <?php if ($c['assigned_name']): ?>
-                  <span class="user-cell"><span class="avatar avatar-xs" style="background: <?= e(avatar_color($c['assigned_name'])) ?>"><?= e(initials($c['assigned_name'])) ?></span><span style="font-size:12.5px"><?= e($c['assigned_name']) ?></span></span>
+                  <span class="user-cell"><?= avatar_html(['username' => $c['assigned_name'], 'photo' => $c['assigned_photo'] ?? ''], 'avatar-xs') ?><span style="font-size:12.5px"><?= e($c['assigned_name']) ?></span></span>
                 <?php else: ?><span class="text-muted">—</span><?php endif; ?>
               </td>
             <?php endif; ?>
@@ -626,14 +677,14 @@ require __DIR__ . '/../partials/header.php';
             <div class="empty-state" style="max-width:480px">
               <div class="es-icon" style="background:<?= $isMine ? '#eef2ff' : '#fef2f2' ?>;color:<?= $isMine ? '#4f46e5' : '#dc2626' ?>"><?= icon($isMine ? 'clock' : 'phone', 26) ?></div>
               <?php if ($isMine): ?>
-                <h4>Ye client aapka hi hai — follow-up tak chhupa hua</h4>
+                <h4>Ye client aapka hi hai</h4>
                 <p style="margin-bottom:6px">
-                  <b><?= e($mc['client_name']) ?></b> (#<?= (int)$mc['id'] ?>) — next follow-up ka time aate hi list me sabse upar aa jayega.
+                  <b><?= e($mc['client_name']) ?></b> (#<?= (int)$mc['id'] ?>) — ye client follow-up ki wajah se normal list me neeche hai (chhupa hua nahi). Follow-up ka time aate hi sabse upar aa jayega.
                 </p>
-                <p class="text-xs text-muted">Abhi kholein to pura profile dikhega. Jaldi dekhna ho to neeche "hidden bhi dikhao" dabayein.</p>
+                <p class="text-xs text-muted">Abhi kholein to pura profile dikhega.</p>
                 <div class="row" style="gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap">
                   <a class="btn btn-primary btn-sm" href="<?= e(url('client', ['id' => (int)$mc['id']])) ?>"><?= icon('arrow-right', 14) ?> Client kholein</a>
-                  <a class="btn btn-ghost btn-sm" href="<?= e(url('clients', ['q' => $q, 'follow' => 'all'])) ?>">Hidden bhi dikhao</a>
+                  <a class="btn btn-ghost btn-sm" href="<?= e(url('clients', ['follow' => 'future'])) ?>"><?= icon('clock', 14) ?> Future Follow-ups me dekhein</a>
                 </div>
               <?php else: ?>
                 <h4>Ye number <?= $showOwner ? e($ow['username']) . ' ke paas hai' : 'CRM me already hai' ?></h4>

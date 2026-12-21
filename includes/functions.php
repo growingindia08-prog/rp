@@ -262,6 +262,31 @@ function avatar_color(string $seed): string
     return $colors[$i];
 }
 
+/** User ki photo ka URL ('' matlab photo nahi hai) */
+function user_photo_url(?array $user): string
+{
+    if (!$user || empty($user['photo'])) return '';
+    $rel = ltrim((string)$user['photo'], '/');
+    if ($rel === '') return '';
+    $abs = __DIR__ . '/../' . $rel;
+    if (!is_file($abs)) return '';
+    return base_url() . '/' . $rel;
+}
+
+/**
+ * Avatar HTML — photo ho to <img>, warna naam ke initials (purana look).
+ * $sizeClass = 'avatar-sm' | 'avatar' | 'avatar-lg' | 'avatar-xl' | 'avatar-xs'
+ */
+function avatar_html(?array $user, string $sizeClass = 'avatar-sm'): string
+{
+    $name = (string)($user['username'] ?? ($user['name'] ?? 'User'));
+    $url = user_photo_url($user);
+    if ($url !== '') {
+        return '<img class="avatar ' . e($sizeClass) . ' rp-photo" src="' . e($url) . '" alt="' . e($name) . '" loading="lazy">';
+    }
+    return '<span class="avatar ' . e($sizeClass) . '" style="background:' . e(avatar_color($name)) . '">' . e(initials($name)) . '</span>';
+}
+
 function client_ip(): string
 {
     return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
@@ -694,8 +719,13 @@ function can_add_remark_for(array $client): bool
     $me = current_user();
     if (!$me) return false;
     if (!can('clients.remarks')) return false;
-    if (can('clients.view_all')) return true;
-    return (int)$client['assigned_user_id'] === (int)$me['id'];
+    $ownerId = (int)($client['assigned_user_id'] ?? 0);
+    if ($ownerId === (int)$me['id']) return true;
+    if (function_exists('rp_view_scope_ids')) {
+        $ids = rp_view_scope_ids('clients.view_all');
+        return !$ids || in_array($ownerId, $ids, true);
+    }
+    return can('clients.view_all');
 }
 
 function can_add_attendance_for(int $userId): bool
@@ -795,12 +825,18 @@ function can_view_client(array $client): bool
 {
     $me = current_user();
     if (!$me) return false;
-    // v2.3 role scope: Manager/Tech/HR = sab, TL = team, Member = apna
-    if (function_exists('rp_can_see_user')) {
-        return rp_can_see_user((int)$client['assigned_user_id']);
+    // v2.4 scope (PDF table): owner scope me ho to dekh sakta hai —
+    // Admin/Manager/Technical/HR = sab, Team Leader = apni team, Member = apna khud.
+    $ownerId = (int)($client['assigned_user_id'] ?? 0);
+    if ($ownerId === (int)$me['id']) return true;
+    if (function_exists('rp_view_scope_ids')) {
+        $ids = rp_view_scope_ids('clients.view_all');
+        return !$ids || in_array($ownerId, $ids, true);
     }
-    if (can_view_all_clients()) return true;
-    return (int)$client['assigned_user_id'] === (int)$me['id'];
+    if (function_exists('rp_can_see_user')) {
+        return rp_can_see_user($ownerId);
+    }
+    return can_view_all_clients();
 }
 
 /** 403 — Access restricted page */
@@ -1479,6 +1515,20 @@ function collection_total(?int $userId = null, ?string $from = null, ?string $to
     return (float)$stmt->fetchColumn();
 }
 
+/** Kai users ki collections ka total (team scope ke liye) — ids [] = sab */
+function collection_total_ids(array $ids, ?string $from = null, ?string $to = null): float
+{
+    if (!$ids) return collection_total(null, $from, $to);
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $sql = "SELECT COALESCE(SUM(amount),0) FROM collections WHERE user_id IN ({$ph})";
+    $args = array_values($ids);
+    if ($from) { $sql .= " AND collection_date >= ?"; $args[] = $from; }
+    if ($to)   { $sql .= " AND collection_date <= ?"; $args[] = $to; }
+    $stmt = db()->prepare($sql);
+    $stmt->execute($args);
+    return (float)$stmt->fetchColumn();
+}
+
 function user_clients_count(int $userId): int
 {
     $stmt = db()->prepare("SELECT COUNT(*) FROM clients WHERE assigned_user_id = ?");
@@ -1524,6 +1574,7 @@ function icon(string $name, int $size = 18, string $class = ''): string
         'upload'     => '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
         'file'       => '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h4"/>',
         'eye'        => '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+        'image'      => '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
         'send'       => '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
         'target'     => '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
         'trending'   => '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',

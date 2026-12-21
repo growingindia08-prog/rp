@@ -87,10 +87,12 @@ if (empty($GLOBALS['__db_error'])) {
     ensure_attendance_v2();
     ensure_attendance_v3();
     ensure_perms_v1();
+    ensure_perms_v2();
     ensure_v20();
     ensure_v21();
     ensure_v22();
     ensure_v23();
+    ensure_v24();
     rb_purge_old();
 }
 
@@ -142,6 +144,57 @@ if (is_post() && empty($GLOBALS['__db_error']) && !csrf_check()) {
         $back = $ref;
     }
     redirect_to($back);
+}
+
+/* ---------- Profile Switch (sirf asli Admin — PDF v2.4) ----------
+   Admin kisi bhi user ke roop me bina credential kaam kar sakta hai.
+   Session me __imp_admin rahega; header banner se wapas aata hai. */
+if (is_post() && empty($GLOBALS['__db_error'])) {
+    $impAction = post_str('action');
+    if ($impAction === 'switch_user') {
+        if (!function_exists('rp_is_super_admin') || !rp_is_super_admin()) {
+            http_response_code(403);
+            exit('Profile switch sirf Admin kar sakta hai.');
+        }
+        if (!empty($_SESSION['__imp_admin'])) {
+            flash('error', 'Aap pehle se kisi user ke roop me hain — pehle "Back to Admin" karein.');
+            redirect_to(url('dashboard'));
+        }
+        $targetId = post_int('user_id');
+        $target = $targetId > 0 ? find_user($targetId) : null;
+        $adminId = (int)(current_user()['id'] ?? 0);
+        if (!$target || (int)$target['id'] === $adminId) {
+            flash('error', 'User nahi mila ya khud par switch nahi ho sakta.');
+            redirect_to(url('dashboard'));
+        }
+        if (($target['status'] ?? 'Active') !== 'Active') {
+            flash('error', 'Ye user inactive hai — switch nahi ho sakta.');
+            redirect_to(url('dashboard'));
+        }
+        audit_log('profile_switch_start', 'admin=' . $adminId . ' target=' . (int)$target['id'] . ' (' . $target['username'] . ')');
+        $_SESSION['__imp_admin'] = $adminId;
+        $_SESSION['__imp_target'] = (int)$target['id'];
+        $_SESSION['__imp_at'] = time();
+        $_SESSION['uid'] = (int)$target['id'];
+        session_regenerate_id(true);
+        flash('success', 'Ab aap ' . $target['username'] . ' ke roop me dekh rahe hain (Admin view). Wapas jaane ke liye upar banner se "Back to Admin" dabayein.');
+        redirect_to(url('dashboard'));
+    }
+    if ($impAction === 'unswitch_user') {
+        $adminId = (int)($_SESSION['__imp_admin'] ?? 0);
+        $targetId = (int)($_SESSION['__imp_target'] ?? 0);
+        $adminUser = $adminId > 0 ? find_user($adminId) : null;
+        unset($_SESSION['__imp_admin'], $_SESSION['__imp_target'], $_SESSION['__imp_at']);
+        if (!$adminUser || (($adminUser['role'] ?? '') !== 'Admin')) {
+            flash('error', 'Admin session valid nahi hai — dobara login karein.');
+            redirect_to(login_url());
+        }
+        audit_log('profile_switch_end', 'admin=' . $adminId . ' target=' . $targetId);
+        $_SESSION['uid'] = $adminId;
+        session_regenerate_id(true);
+        flash('success', 'Wapas Admin account par aa gaye.');
+        redirect_to(url('dashboard'));
+    }
 }
 
 /* ---------- Online heartbeat ---------- */

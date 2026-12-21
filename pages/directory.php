@@ -1,7 +1,7 @@
 <?php
 /**
  * Staff Directory — office ki phone book + kaun kis team me hai
- * Sabko dikhta hai (naam, department, team, mobile) — data isolation sirf clients par hai.
+ * Scope (PDF v2.4): HR = poora office, TL = apni team, Member = sirf khud.
  */
 if (!defined('CRM_APP')) { exit; }
 $me = current_user();
@@ -17,6 +17,11 @@ if ($q !== '') {
     array_push($args, $like, $like, $like, $like);
 }
 if ($dept !== '') { $where[] = "u.department = ?"; $args[] = $dept; }
+// v2.4 PDF scope: HR poora office, Team Leader sirf apni team, Team Member sirf khud
+if (function_exists('rp_view_scope_sql')) {
+    [$dirScopeSql, $dirScopeArgs] = rp_view_scope_sql('u.id', 'users.view');
+    if ($dirScopeArgs) { $where[] = $dirScopeSql; foreach ($dirScopeArgs as $v) $args[] = $v; }
+}
 $whereSql = 'WHERE ' . implode(' AND ', $where);
 
 try {

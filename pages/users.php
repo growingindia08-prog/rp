@@ -6,12 +6,21 @@ $admin = is_admin();
 /* v2.3 — Team Leader dropdown (add + edit dono modal use karte hain,
    isliye definition page ke top par hi chahiye) */
 $allLeaders = [];
-try {
-    $allLeaders = db()->query("SELECT id, username FROM users WHERE role IN ('Team Leader','Manager','Admin','Technical','HR') ORDER BY username ASC")->fetchAll();
-} catch (Throwable $e) {}                 // Admin = sab kuch
+// Leaders dropdown sirf tab bharein jab user-manage permission ho (TL/Member ko
+// non-team ke naam HTML me bhi nahi milne chahiye — PDF scope)
+if (can('users.manage')) {
+    try {
+        $allLeaders = db()->query("SELECT id, username FROM users WHERE role IN ('Team Leader','Manager','Admin','Technical','HR') ORDER BY username ASC")->fetchAll();
+    } catch (Throwable $e) {}
+}                 // Admin = sab kuch
 $canManage = can('users.manage');    // users add / edit / delete
 $canViewTeam = can('users.view');    // team directory
 $viewId = (int)q('id', '0');
+// v2.4 PDF scope: TL sirf apne team ke users, Member sirf khud, HR/Manager/Tech/Admin sab
+$usersScopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('users.view') : [];
+if ($viewId && $usersScopeIds && !in_array($viewId, $usersScopeIds, true)) {
+    deny_access('Ye profile aapke scope me nahi hai (PDF role scope).');
+}
 
 if (!$admin && !$canViewTeam) {
     // DATA ISOLATION: bina permission wale sirf apna hi profile dekh sakte hain
@@ -52,6 +61,37 @@ if (is_post() && post_str('action') === 'save_user_perms') {
 /* =========================================================
    Admin actions
    ========================================================= */
+/* ---------- Profile photo upload/remove (v2.4) ---------- */
+if (is_post() && post_str('action') === 'upload_photo') {
+    $targetId = post_int('user_id') ?: (int)$me['id'];
+    $canPhoto = ((int)$me['id'] === $targetId) || rp_is_super_admin() || can('users.manage');
+    if (!$canPhoto) deny_access('Profile photo sirf khud ya Admin badal sakta hai.');
+    $target = find_user($targetId);
+    if (!$target) {
+        flash('error', 'User nahi mila.');
+        redirect('users');
+    }
+    if (post_str('remove') === '1') {
+        if (!empty($target['photo'])) rp_delete_upload_file((string)$target['photo']);
+        db()->prepare("UPDATE users SET photo = '' WHERE id = ?")->execute([$targetId]);
+        audit_log('photo_removed', 'user=' . $targetId);
+        flash('success', 'Profile photo hata di gayi.');
+        redirect('users', ['id' => $targetId]);
+    }
+    $up = rp_handle_image_upload($_FILES['photo'] ?? null, 'users', 'user' . $targetId);
+    if (!$up['ok']) {
+        flash('error', $up['error']);
+        redirect('users', ['id' => $targetId]);
+    }
+    if (!empty($target['photo']) && $target['photo'] !== $up['path']) {
+        rp_delete_upload_file((string)$target['photo']);
+    }
+    db()->prepare("UPDATE users SET photo = ? WHERE id = ?")->execute([$up['path'], $targetId]);
+    audit_log('photo_uploaded', 'user=' . $targetId);
+    flash('success', 'Profile photo update ho gayi.');
+    redirect('users', ['id' => $targetId]);
+}
+
 if (is_post() && $canManage) {
     $action = post_str('action');
 
@@ -248,6 +288,14 @@ if ($viewId) {
         <?php if ((int)$profile['id'] !== (int)$me['id']): ?>
           <a class="btn btn-primary" href="<?= e(url('chats', ['user' => $profile['id']])) ?>"><?= icon('chat', 15) ?> Chat now</a>
         <?php endif; ?>
+        <?php if (function_exists('rp_is_super_admin') && rp_is_super_admin() && (int)$profile['id'] !== (int)$me['id'] && empty($_SESSION['__imp_admin'])): ?>
+          <form method="post" action="<?= e(base_url()) ?>/index.php" data-confirm="Aap <?= e($profile['username']) ?> ke roop me login honge (bina password). Wapas aane ke liye banner se 'Back to Admin' dabayein. Continue?" style="display:inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="switch_user">
+            <input type="hidden" name="user_id" value="<?= (int)$profile['id'] ?>">
+            <button class="btn btn-ghost" type="submit" title="Admin view: bina credential is user ke roop me kholein"><?= icon('refresh', 15) ?> Switch to this user</button>
+          </form>
+        <?php endif; ?>
         <?php if ($admin): ?>
           <button class="btn btn-ghost" type="button" onclick="openEditUser()"><?= icon('edit', 15) ?> Edit user</button>
           <?php if ((int)$profile['id'] !== (int)$me['id']): ?>
@@ -266,7 +314,7 @@ if ($viewId) {
       <div class="profile-cover"></div>
       <div class="profile-body">
         <div class="profile-avatar-row">
-          <span class="avatar avatar-xl" style="background: <?= e(avatar_color($profile['username'])) ?>"><?= e(initials($profile['username'])) ?></span>
+          <?= avatar_html($profile, 'avatar-xl') ?>
           <div class="profile-head-info">
             <div class="profile-name"><?= e($profile['username']) ?></div>
             <div class="profile-sub">
@@ -281,6 +329,18 @@ if ($viewId) {
             <div class="mini-stat"><span>Total Collection</span><strong><?= e(short_money($totalCollection)) ?></strong></div>
           </div>
         </div>
+
+        <?php if ((int)$profile['id'] === (int)$me['id'] || rp_is_super_admin() || can('users.manage')): ?>
+        <form method="post" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="upload_photo">
+          <input type="hidden" name="user_id" value="<?= (int)$profile['id'] ?>">
+          <label class="label" style="margin:0" for="photoInput">Profile photo:</label>
+          <input type="file" name="photo" id="photoInput" accept=".png,.jpg,.jpeg,.webp,.gif" class="input" style="max-width:260px">
+          <button class="btn btn-soft btn-sm" type="submit"><?= icon('check', 13) ?> Upload</button>
+          <?php if (!empty($profile['photo'])): ?><button class="btn btn-ghost btn-sm" type="submit" name="remove" value="1">Remove</button><?php endif; ?>
+        </form>
+        <?php endif; ?>
 
         <div class="profile-stats">
           <div class="mini-stat"><span>Month Collection</span><strong><?= e(short_money($monthCollection)) ?></strong></div>
@@ -524,12 +584,22 @@ if (in_array($roleFilter, rp_all_roles(), true)) {
     $where[] = "role = ?";
     $args[] = $roleFilter;
 }
+// v2.4 PDF scope: list me sirf scope wale users (TL = team, HR/Manager/Tech = sab)
+if ($usersScopeIds) {
+    $ph = implode(',', array_fill(0, count($usersScopeIds), '?'));
+    $where[] = "id IN ({$ph})";
+    foreach ($usersScopeIds as $v) $args[] = $v;
+}
 $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 $stmt = db()->prepare("SELECT * FROM users {$whereSql} ORDER BY role = 'Admin' DESC, username ASC");
 $stmt->execute($args);
 $users = $stmt->fetchAll();
 
-$totalUsers = (int)db()->query("SELECT COUNT(*) FROM users")->fetchColumn();
+try {
+    $stmt = db()->prepare("SELECT COUNT(*) FROM users {$whereSql}");
+    $stmt->execute($args);
+    $totalUsers = (int)$stmt->fetchColumn();
+} catch (Throwable $e) { $totalUsers = count($users); }
 $onlineIds = active_user_ids(5);
 $adminCount = (int)db()->query("SELECT COUNT(*) FROM users WHERE role = 'Admin'")->fetchColumn();
 
@@ -600,7 +670,7 @@ require __DIR__ . '/../partials/header.php';
           <td>
             <a class="user-cell" href="<?= e(url('users', ['id' => $u['id']])) ?>" style="color:inherit">
               <div class="avatar-wrap">
-                <span class="avatar avatar-sm" style="background: <?= e(avatar_color($u['username'])) ?>"><?= e(initials($u['username'])) ?></span>
+                <?= avatar_html($u, 'avatar-sm') ?>
                 <span class="online-dot <?= $online ? '' : 'off' ?>"></span>
               </div>
               <span class="user-cell-meta">
@@ -625,6 +695,14 @@ require __DIR__ . '/../partials/header.php';
                 <a class="icon-btn" href="<?= e(url('users', ['access_user' => $u['id']])) ?>" style="width:32px;height:32px" title="Access control"><?= icon('shield', 15) ?></a>
               <?php endif; ?>
               <a class="icon-btn" href="<?= e(url('chats', ['user' => $u['id']])) ?>" style="width:32px;height:32px" title="Chat"><?= icon('chat', 15) ?></a>
+              <?php if (function_exists('rp_is_super_admin') && rp_is_super_admin() && (int)$u['id'] !== (int)$me['id'] && empty($_SESSION['__imp_admin'])): ?>
+                <form method="post" action="<?= e(base_url()) ?>/index.php" data-confirm="Aap <?= e($u['username']) ?> ke roop me login honge (bina password). Continue?" style="display:inline">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="action" value="switch_user">
+                  <input type="hidden" name="user_id" value="<?= (int)$u['id'] ?>">
+                  <button class="icon-btn" type="submit" style="width:32px;height:32px" title="Switch to this user (Admin view)"><?= icon('refresh', 15) ?></button>
+                </form>
+              <?php endif; ?>
               <button class="icon-btn" type="button" style="width:32px;height:32px" title="View profile"
                 onclick="location.href='<?= e(url('users', ['id' => $u['id']])) ?>'"><?= icon('eye', 15) ?></button>
             </div>

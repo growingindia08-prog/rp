@@ -35,7 +35,7 @@ function msg_payload(array $m): array
 }
 
 // Chat permissions
-if (in_array($action, ['chat_fetch', 'chat_send', 'group_fetch', 'group_send', 'notify_poll'], true) && !can('chats.use')) {
+if (in_array($action, ['chat_fetch', 'chat_send', 'group_fetch', 'group_send', 'notify_poll', 'chat_edit', 'chat_delete'], true) && !can('chats.use')) {
     json_out(['ok' => false, 'error' => 'Chat permission nahi hai'], 403);
 }
 
@@ -69,6 +69,42 @@ switch ($action) {
         $stmt = db()->prepare("SELECT * FROM chats WHERE id = ?");
         $stmt->execute([$id]);
         json_out(['ok' => true, 'message' => msg_payload($stmt->fetch())]);
+
+    case 'chat_edit':
+        // v2.4: sirf apna message edit (PDF: HR/TL/TM limited — khudka hi edit/delete)
+        if (!is_post()) json_out(['ok' => false, 'error' => 'POST required'], 405);
+        $mid = post_int('id');
+        $text = trim((string)($_POST['message'] ?? ''));
+        $stmt = db()->prepare("SELECT * FROM chats WHERE id = ? LIMIT 1");
+        $stmt->execute([$mid]);
+        $msg = $stmt->fetch();
+        if (!$msg) json_out(['ok' => false, 'error' => 'Message nahi mila'], 404);
+        if ((int)$msg['sender_id'] !== (int)$me['id']) json_out(['ok' => false, 'error' => 'Sirf apna message edit kar sakte hain'], 403);
+        if ($text === '' || mb_strlen($text) > 2000) json_out(['ok' => false, 'error' => 'Message 1-2000 characters ka hona chahiye'], 422);
+        db()->prepare("UPDATE chats SET message = ? WHERE id = ?")->execute([$text, $mid]);
+        json_out(['ok' => true, 'id' => $mid, 'message' => $text]);
+
+    case 'chat_delete':
+        // v2.4: apna message sab delete kar sakte hain; doosre ka sirf chats.delete perm holders
+        if (!is_post()) json_out(['ok' => false, 'error' => 'POST required'], 405);
+        $mid = post_int('id');
+        $stmt = db()->prepare("SELECT * FROM chats WHERE id = ? LIMIT 1");
+        $stmt->execute([$mid]);
+        $msg = $stmt->fetch();
+        if (!$msg) json_out(['ok' => false, 'error' => 'Message nahi mila'], 404);
+        if ((int)$msg['sender_id'] !== (int)$me['id'] && !can('chats.delete')) {
+            json_out(['ok' => false, 'error' => 'Doosre ka message delete karne ki permission nahi hai'], 403);
+        }
+        db()->prepare("DELETE FROM chats WHERE id = ?")->execute([$mid]);
+        json_out(['ok' => true, 'id' => $mid]);
+
+    case 'mark_notif_read':
+        if (!is_post()) json_out(['ok' => false, 'error' => 'POST required'], 405);
+        try {
+            db()->prepare("UPDATE user_notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0")
+                ->execute([(int)$me['id']]);
+        } catch (Throwable $e) {}
+        json_out(['ok' => true]);
 
     case 'group_fetch':
         $gid = (int)q('group', '0');

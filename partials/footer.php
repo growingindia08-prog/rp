@@ -57,6 +57,23 @@ window.RP_NOTIFY = <?= json_encode([
 </script>
 <?php endif; ?>
 <script src="<?= asset('js/app.js') ?>"></script>
+<?php if (!empty($me)): ?>
+<script>
+(function(){
+  var b = document.getElementById('markNotifReadBtn');
+  if (!b) return;
+  b.addEventListener('click', async function(){
+    try {
+      var fd = new FormData();
+      fd.append('_token', (document.querySelector('meta[name=csrf-token]')||{}).content || '');
+      fd.append('action', 'mark_notif_read');
+      await fetch('<?= e(base_url()) ?>/api.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+      location.reload();
+    } catch (e) {}
+  });
+})();
+</script>
+<?php endif; ?>
 <?php if (!empty($inlineScript)): ?>
 <script><?= $inlineScript ?></script>
 <?php endif; ?>

@@ -11,7 +11,7 @@ if (setting('rp_tasks_enabled', '1') !== '1') {
 $me = current_user();
 $adminPower = rp_role_has_admin_power();
 $myId = (int)$me['id'];
-$scopeIds = rp_scope_user_ids();          // [] = sab
+$scopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('tasks.view_all') : rp_scope_user_ids();          // v2.4 PDF scope ([] = sab)
 
 /* ---------------- Actions ---------------- */
 if (is_post()) {

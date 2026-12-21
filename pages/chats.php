@@ -5,7 +5,20 @@ $canGroups = can('chats.groups');
 $groupsOn = chat_groups_enabled();
 $allUsers = [];
 try {
-    $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
+    // PDF v2.4: Team Leader chat list me sirf apni team
+    if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
+        $tlIds = rp_view_scope_ids('users.view', $me);
+        if ($tlIds) {
+            $ph = implode(',', array_fill(0, count($tlIds), '?'));
+            $st = db()->prepare("SELECT id, username, role, status FROM users WHERE id IN ({$ph}) ORDER BY status = 'Active' DESC, username ASC");
+            $st->execute($tlIds);
+            $allUsers = $st->fetchAll();
+        } else {
+            $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
+        }
+    } else {
+        $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
+    }
 } catch (Throwable $e) {}
 
 /* ---------- Group actions (Admin / chats.groups) ---------- */
@@ -199,7 +212,7 @@ require __DIR__ . '/../partials/header.php';
         <a class="chat-user <?= $isActive ? 'active' : '' ?>" href="<?= e(url('chats', ['user' => $u['id']])) ?>"
            data-name="<?= e(strtolower($u['username'] . ' ' . $u['userid'])) ?>">
           <div class="avatar-wrap">
-            <span class="avatar avatar-sm" style="background: <?= e(avatar_color($u['username'])) ?>"><?= e(initials($u['username'])) ?></span>
+            <?= avatar_html($u, 'avatar-sm') ?>
             <?php if ($showPresence): ?><span class="online-dot <?= $online ? '' : 'off' ?>"></span><?php endif; ?>
           </div>
           <div class="chat-user-meta">
@@ -236,7 +249,7 @@ require __DIR__ . '/../partials/header.php';
         <?php endif; ?>
       </div>
 
-      <div class="chat-messages" id="chatMessages">
+      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>">
         <?php if (!$messages): ?>
           <div class="chat-empty"><div>
             <div class="es-icon" style="margin:0 auto 12px"><?= icon('users', 24) ?></div>
@@ -258,6 +271,12 @@ require __DIR__ . '/../partials/header.php';
             <?php endif; ?>
             <div class="bubble"><?= e($m['message']) ?></div>
             <div class="msg-meta"><?= e(date('h:i A', strtotime($m['created_at']))) ?><?= (int)$m['sender_id'] === (int)$me['id'] ? ' · Sent' : '' ?></div>
+            <?php if ((int)$m['sender_id'] === (int)$me['id'] || can('chats.delete')): ?>
+            <div class="msg-tools">
+              <?php if ((int)$m['sender_id'] === (int)$me['id']): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
+              <button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button>
+            </div>
+            <?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
@@ -276,7 +295,7 @@ require __DIR__ . '/../partials/header.php';
     <?php elseif ($peer): ?>
       <div class="chat-main-head">
         <div class="avatar-wrap">
-          <span class="avatar avatar-sm" style="background: <?= e(avatar_color($peer['username'])) ?>"><?= e(initials($peer['username'])) ?></span>
+          <?= avatar_html($peer, 'avatar-sm') ?>
           <?php if ($showPresence): ?><span class="online-dot <?= in_array((int)$peer['id'], $onlineIds, true) ? '' : 'off' ?>"></span><?php endif; ?>
         </div>
         <div style="flex:1;min-width:0">
@@ -296,7 +315,7 @@ require __DIR__ . '/../partials/header.php';
         <?php endif; ?>
       </div>
 
-      <div class="chat-messages" id="chatMessages">
+      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>">
         <?php if (!$messages): ?>
           <div class="chat-empty"><div>
             <div class="es-icon" style="margin:0 auto 12px"><?= icon('chat', 24) ?></div>
@@ -314,6 +333,12 @@ require __DIR__ . '/../partials/header.php';
           <div class="msg <?= (int)$m['sender_id'] === (int)$me['id'] ? 'me' : '' ?>" id="msg-<?= (int)$m['id'] ?>">
             <div class="bubble"><?= e($m['message']) ?></div>
             <div class="msg-meta"><?= e(date('h:i A', strtotime($m['created_at']))) ?><?= (int)$m['sender_id'] === (int)$me['id'] ? ' · Sent' : '' ?></div>
+            <?php if ((int)$m['sender_id'] === (int)$me['id'] || can('chats.delete')): ?>
+            <div class="msg-tools">
+              <?php if ((int)$m['sender_id'] === (int)$me['id']): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
+              <button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button>
+            </div>
+            <?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
@@ -353,7 +378,7 @@ require __DIR__ . '/../partials/header.php';
       <div class="stack" style="gap:8px">
         <?php foreach ($gMembers ?? [] as $gm): ?>
           <div class="row" style="gap:9px;align-items:center">
-            <span class="avatar avatar-sm" style="background: <?= e(avatar_color($gm['username'])) ?>"><?= e(initials($gm['username'])) ?></span>
+            <?= avatar_html($gm, 'avatar-sm') ?>
             <div style="flex:1">
               <div style="font-weight:600;font-size:13px"><?= e($gm['username']) ?><?= (int)$gm['id'] === (int)$me['id'] ? ' (you)' : '' ?></div>
               <div class="text-xs text-muted"><?= e($gm['role']) ?></div>
@@ -454,6 +479,38 @@ require __DIR__ . '/../partials/header.php';
 
 <?php
 $inlineScript = "
+(function(){
+  var chatApi = async function(fd) {
+    try {
+      var token = (document.querySelector('meta[name=csrf-token]') || {}).content || '';
+      fd.append('_token', token);
+      var baseEl = document.querySelector('[data-base-url]');
+      var url = (window.RP_BASE || '/') + 'api.php';
+      var r = await fetch(url, { method: 'POST', body: fd, credentials: 'same-origin' });
+      return await r.json();
+    } catch (e) { return { ok: false, error: 'Network error' }; }
+  };
+  document.addEventListener('click', async function(ev) {
+    var eb = ev.target.closest ? ev.target.closest('.chat-edit-btn') : null;
+    var db2 = ev.target.closest ? ev.target.closest('.chat-del-btn') : null;
+    if (eb) {
+      var wrap = eb.closest('.msg'); var bub = wrap ? wrap.querySelector('.bubble') : null;
+      var cur = bub ? bub.textContent : '';
+      var nv = prompt('Message edit karein:', cur);
+      if (nv === null || nv.trim() === '' || nv === cur) return;
+      var fd = new FormData(); fd.append('action', 'chat_edit'); fd.append('id', eb.dataset.msgId); fd.append('message', nv.trim());
+      var res = await chatApi(fd);
+      if (res.ok) { if (bub) bub.textContent = res.message; }
+      else alert(res.error || 'Edit fail ho gaya');
+    } else if (db2) {
+      if (!confirm('Ye message delete kar dein?')) return;
+      var fd2 = new FormData(); fd2.append('action', 'chat_delete'); fd2.append('id', db2.dataset.msgId);
+      var res2 = await chatApi(fd2);
+      if (res2.ok) { var w2 = document.getElementById('msg-' + db2.dataset.msgId); if (w2) w2.remove(); }
+      else alert(res2.error || 'Delete fail ho gaya');
+    }
+  });
+})();
 (function(){
   var s = document.getElementById('chatUserSearch');
   if (s) {

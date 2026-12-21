@@ -32,15 +32,11 @@ if (is_post() && post_str('action') === 'add_remark') {
     $remarkText = post_str('remark');
     $remarkDate = safe_date(post_str('remark_date')) ?: today();
     $remarkTime = safe_time(post_str('remark_time')) ?: date('H:i');
-    // FOLLOW-UP — aaj se aage ki date/time allowed (reminder ke liye)
-    $followDate = safe_date(post_str('next_follow_date'));
-    $followTime = safe_time(post_str('next_follow_time'));
     $followNote = mb_substr(post_str('follow_note'), 0, 250);
-    $nextFollowAt = null;
-    if ($followDate !== null) {
-        $followTime = $followTime ?: '10:00';
-        $nextFollowAt = $followDate . ' ' . $followTime . ':00';
-    }
+    // v2.4 — EK HI calendar (PDF): remark ki date/time future me ho to wahi
+    // follow-up time ban jata hai. Alag follow-up date option nahi hai.
+    $remarkDateTime = $remarkDate . ' ' . $remarkTime . ':00';
+    $nextFollowAt = ($remarkDateTime > now()) ? $remarkDateTime : null;
     // FINAL STATUS LOCK (Settings → Client Statuses se control)
     //  entry  = sirf Completed wali entry lock, naya remark kisi bhi status ke saath
     //  status = Completed ke baad status freeze, remark allowed
@@ -55,15 +51,9 @@ if (is_post() && post_str('action') === 'add_remark') {
     $errors = [];
     if (!in_array($status, status_names(), true)) $errors[] = 'Valid status select karein.';
     if (mb_strlen($remarkText) < 3) $errors[] = 'Remark kam se kam 3 characters ka likhein.';
-    // date/time lock: remark date future me nahi (Settings se)
-    if (setting('rp_status_datetime_lock', '1') === '1' && $remarkDate > today()) {
-        $errors[] = 'Remark ki date aaj se aage nahi ho sakti — future follow-up ke liye neeche "Next follow-up" bharein.';
-    }
-    if ($nextFollowAt !== null) {
-        if ($nextFollowAt <= now()) $errors[] = 'Follow-up ka time abhi se aage hona chahiye.';
-        if (setting('rp_follow_require_time', '1') === '1' && $followTime === null) {
-            $errors[] = 'Follow-up ka time bhi select karein.';
-        }
+    // Future date allowed hai (ek hi calendar) — bas bahut door tak nahi.
+    if ($remarkDate > date('Y-m-d', strtotime('+5 years'))) {
+        $errors[] = 'Date bahut aage ki hai — 5 saal se zyada aage nahi ho sakti.';
     }
     if ($errors) {
         flash('error', implode(' ', $errors));
@@ -85,7 +75,7 @@ if (is_post() && post_str('action') === 'add_remark') {
 
     audit_log('remark_added', 'client=' . $id . ' status=' . $status . ($nextFollowAt ? ' follow=' . $nextFollowAt : ''));
     $followMsg = $nextFollowAt
-        ? ' Client follow-up tak list se hide rahega aur ' . date('d M, h:i A', strtotime($nextFollowAt)) . ' ko apne aap sabse upar dikhega.'
+        ? ' Ye future follow-up hai — client hide NAHI hoga, list me sabse neeche rahega aur ' . date('d M, h:i A', strtotime($nextFollowAt)) . ' ko due hote hi sabse upar aa jayega. "Future Follow-ups" view me bhi dikhega.'
         : '';
     flash('success', ($statusLocked && $lockScope === 'status'
         ? 'Note add ho gaya. Status "' . $finalStatus . '" final hai — change nahi hoga.'
@@ -123,7 +113,7 @@ if (is_post() && post_str('action') === 'edit_remark') {
     $errors = [];
     if (!in_array($newStatus, status_names(), true)) $errors[] = 'Valid status select karein.';
     if (mb_strlen($newText) < 3) $errors[] = 'Remark kam se kam 3 characters ka likhein.';
-    if ($newDate > today()) $errors[] = 'Future date allowed nahi hai.';
+    if ($newDate > date('Y-m-d', strtotime('+5 years'))) $errors[] = 'Date bahut aage ki hai — 5 saal se zyada aage nahi ho sakti.';
     if ($errors) {
         flash('error', implode(' ', $errors));
         redirect_to(url('client', ['id' => $id]));
@@ -135,14 +125,23 @@ if (is_post() && post_str('action') === 'edit_remark') {
     diff_field($changes, 'Remark', $rm['remark'], $newText);
     diff_field($changes, 'Remark Date', $rm['remark_date'], $newDate);
     diff_field($changes, 'Remark Time', fmt_time($rm['remark_time']), fmt_time($newTime));
+    // v2.4 single-calendar: date/time BADLA ho tabhi follow-up dobara banta hai
+    // (text-only edit par purana follow-up waise ka waisa rehta hai).
+    $newFollowAt = $rm['next_follow_at'] ?? null;
+    $editedDT = $newDate . ' ' . $newTime;
+    $storedDT = (string)$rm['remark_date'] . ' ' . substr((string)$rm['remark_time'], 0, 5);
+    if ($editedDT !== $storedDT) {
+        $newFollowAt = ($editedDT . ':00' > now()) ? ($editedDT . ':00') : null;
+    }
+    diff_field($changes, 'Follow-up', (string)($rm['next_follow_at'] ?? ''), (string)($newFollowAt ?? ''));
 
     if (!$changes) {
         flash('info', 'Koi change nahi kiya gaya.');
         redirect_to(url('client', ['id' => $id]));
     }
 
-    db()->prepare("UPDATE client_remarks SET status = ?, remark = ?, remark_date = ?, remark_time = ? WHERE id = ?")
-        ->execute([$newStatus, $newText, $newDate, $newTime, $remarkId]);
+    db()->prepare("UPDATE client_remarks SET status = ?, remark = ?, remark_date = ?, remark_time = ?, next_follow_at = ? WHERE id = ?")
+        ->execute([$newStatus, $newText, $newDate, $newTime, $newFollowAt, $remarkId]);
     sync_client_status($id);
 
     log_edits('remark', $remarkId, $client['client_name'] . ' · remark #' . $remarkId, $changes, $id);
@@ -455,6 +454,9 @@ require __DIR__ . '/../partials/header.php';
                       <?php endif; ?>
                     </span>
                     <span class="remark-date"><?= e(fmt_date($r['remark_date'])) ?> · <?= e(fmt_time($r['remark_time'])) ?></span>
+                    <?php if (!empty($r['next_follow_at'])): $rDue = $r['next_follow_at'] <= now(); ?>
+                      <span class="pill" style="--c:<?= $rDue ? '#dc2626' : '#d97706' ?>" title="<?= e($r['follow_note'] ?? '') ?>"><?= icon('clock', 11) ?> <?= $rDue ? 'Follow-up due' : 'Follow-up' ?>: <?= e(date('d M, h:i A', strtotime((string)$r['next_follow_at']))) ?></span>
+                    <?php endif; ?>
                     <span class="remark-tools">
                       <?php if (remark_is_final($r) && !$adminOverride): ?>
                         <span class="badge amber" title="<?= e($finalStatus) ?> lock — edit nahi ho sakta"><?= icon('lock', 10) ?> Locked</span>
@@ -525,7 +527,8 @@ require __DIR__ . '/../partials/header.php';
           <div class="form-grid" style="gap:12px">
             <div class="field">
               <label class="label">Date <span class="req">*</span></label>
-              <input class="input" type="date" name="remark_date" value="<?= e(today()) ?>" max="<?= e(today()) ?>" required>
+              <input class="input" type="date" name="remark_date" value="<?= e(today()) ?>" required>
+              <span class="hint">Future ki date bhi select kar sakte hain — wahi follow-up time ban jayega.</span>
             </div>
             <div class="field">
               <label class="label">Time <span class="req">*</span></label>
@@ -537,23 +540,12 @@ require __DIR__ . '/../partials/header.php';
             <textarea class="textarea" name="remark" rows="3" placeholder="Client se kya baat hui? Next step kya hai?" required></textarea>
           </div>
           <div class="follow-box">
-            <div class="follow-head"><?= icon('clock', 14) ?> <b>Next follow-up</b> <span class="text-xs text-muted">(optional — future date/time)</span></div>
-            <div class="form-grid" style="gap:12px">
-              <div class="field">
-                <label class="label">Follow-up date</label>
-                <input class="input" type="date" name="next_follow_date" value="<?= e(date('Y-m-d', strtotime('+3 days'))) ?>" min="<?= e(today()) ?>">
-              </div>
-              <div class="field">
-                <label class="label">Follow-up time</label>
-                <input class="input" type="time" name="next_follow_time" value="10:00">
-              </div>
-            </div>
+            <div class="follow-head"><?= icon('clock', 14) ?> <b>Follow-up note</b> <span class="text-xs text-muted">(optional — sirf tab kaam aayega jab date/time future me ho)</span></div>
             <div class="field">
-              <label class="label">Follow-up note</label>
               <input class="input" name="follow_note" maxlength="250" placeholder="jaise: 10 din baad call karna hai — quotation bhejna hai">
             </div>
             <div class="hint" style="margin-top:6px">
-              <?= icon('info', 12) ?> Follow-up set karne par client <b>list se hide</b> ho jata hai aur us time par apne aap <b>sabse upar</b> wapas aa jata hai. Khali chhodne par client list me rahega.
+              <?= icon('info', 12) ?> Upar ki date/time <b>future</b> me select karne par client hide <b>nahi</b> hoga — list me <b>sabse neeche</b> chala jayega aur time aate hi <b>sabse upar</b> aa jayega. "Future Follow-ups" view me kabhi bhi dekha ja sakta hai.
             </div>
           </div>
           <button class="btn btn-primary btn-block" type="submit"><?= icon('check', 16) ?> Submit Remark</button>
@@ -644,7 +636,7 @@ require __DIR__ . '/../partials/header.php';
           </div>
           <div class="field">
             <label class="label">Date <span class="req">*</span></label>
-            <input class="input" type="date" name="remark_date" value="<?= e(today()) ?>" max="<?= e(today()) ?>" required>
+            <input class="input" type="date" name="remark_date" value="<?= e(today()) ?>" required>
           </div>
           <div class="field">
             <label class="label">Time <span class="req">*</span></label>
@@ -700,7 +692,7 @@ require __DIR__ . '/../partials/header.php';
           </div>
           <div class="field">
             <label class="label">Date <span class="req">*</span></label>
-            <input class="input" type="date" name="remark_date" id="erDate" max="<?= e(today()) ?>" required>
+            <input class="input" type="date" name="remark_date" id="erDate" required>
           </div>
           <div class="field">
             <label class="label">Time <span class="req">*</span></label>

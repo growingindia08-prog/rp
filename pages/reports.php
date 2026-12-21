@@ -41,7 +41,12 @@ $minDate = date('Y-m-d', strtotime('-' . report_backdate_days() . ' days'));
 if ($entryDate < $minDate) $entryDate = today();
 
 $targetUser = (int)q('user', '0');
-if ($targetUser && $targetUser !== (int)$me['id'] && !$seeAll) {
+// v2.4 PDF scope: HR poori office reports (view), TL sirf team, Member sirf apni
+$reportScopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('calls.view_all') : [];
+if ($targetUser && $targetUser !== (int)$me['id'] && $reportScopeIds && !in_array($targetUser, $reportScopeIds, true)) {
+    deny_access('Doosre user ki report dekhna allowed nahi hai.');
+}
+if ($targetUser && $targetUser !== (int)$me['id'] && !$seeAll && !$reportScopeIds) {
     deny_access('Doosre user ki report dekhna allowed nahi hai.');
 }
 if (!$targetUser) $targetUser = (int)$me['id'];

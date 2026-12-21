@@ -65,7 +65,7 @@ function rp_role_tone(string $role): string
 /** "All as Admin" role list — Settings se badal sakta hai */
 function rp_admin_power_roles(): array
 {
-    $raw = (string)setting('rp_admin_roles', 'Manager,Technical,HR');
+    $raw = (string)setting('rp_admin_roles', 'Manager,Technical');
     $out = [];
     foreach (explode(',', $raw) as $r) {
         $r = trim($r);
@@ -156,6 +156,43 @@ function rp_scope_sql(string $column, ?array $user = null): array
     if (!$ids) return ['1=1', []];
     $ph = implode(',', array_fill(0, count($ids), '?'));
     return ["{$column} IN ({$ph})", $ids];
+}
+
+/**
+ * View-permission ke hisaab se data scope (v2.4, PDF access table).
+ * @return int[]  [] = sab (poora office), [ids] = sirf ye users ka data
+ *
+ *  - Admin / admin-power roles          → [] (sab)
+ *  - Team Leader                        → [khud + team members] (perm ON ho ya na ho, team se bahar nahi)
+ *  - Jiska view-perm ON hai (HR aadi)   → [] (sab — view-only roles ke liye)
+ *  - Baaki                              → [khud]
+ */
+function rp_view_scope_ids(string $viewAllPerm, ?array $user = null): array
+{
+    $u = $user ?? current_user();
+    if (!$u) return [0];
+    $role = (string)($u['role'] ?? '');
+    if ($role === RP_ROLE_ADMIN || rp_role_has_admin_power($role)) return [];
+    if ($role === RP_ROLE_LEADER) return rp_scope_user_ids($u);
+    if (function_exists('user_can') && user_can($viewAllPerm, $u)) return [];
+    return [(int)$u['id']];
+}
+
+/** SQL version — `col IN (...)` ya `1=1` jab scope sab ho */
+function rp_view_scope_sql(string $column, string $viewAllPerm, ?array $user = null): array
+{
+    $ids = rp_view_scope_ids($viewAllPerm, $user);
+    if (!$ids) return ['1=1', []];
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    return ["{$column} IN ({$ph})", $ids];
+}
+
+/** Sirf asli Admin (role = Admin) — admin-power roles isme nahi aate.
+ *  Profile-switch, logo upload, access-matrix save jaisi cheezo ke liye. */
+function rp_is_super_admin(?array $user = null): bool
+{
+    $u = $user ?? current_user();
+    return $u && ((string)($u['role'] ?? '') === RP_ROLE_ADMIN);
 }
 
 /** Kya current user doosre user ka data dekh sakta hai? */
@@ -306,11 +343,32 @@ function rp_follow_due(?string $when): bool
 }
 
 /**
- * Client list se hide karna hai? (follow-up future me hai)
+ * Follow-up mode (PDF v2.4 final rule):
+ *  'bottom' = future follow-up wale clients HIDE nahi hote — list ke SABSE NEECHE jate hain,
+ *             due hote hi sabse upar. (Default — PDF page 13)
+ *  'hide'   = purana behavior (future tak list se gayab) — sirf tab jab Admin Settings se chune.
+ *  'off'    = koi khaas sorting/hide nahi.
+ */
+function rp_follow_mode(): string
+{
+    $m = (string)setting('rp_follow_mode', 'bottom');
+    return in_array($m, ['bottom', 'hide', 'off'], true) ? $m : 'bottom';
+}
+
+/** Client ka sabse bada (latest) follow-up time — SQL expression */
+function rp_follow_max_expr(string $clientAlias = 'c'): string
+{
+    return "(SELECT MAX(fr.next_follow_at) FROM client_remarks fr WHERE fr.client_id = {$clientAlias}.id
+              AND fr.next_follow_at IS NOT NULL AND fr.next_follow_at <> '')";
+}
+
+/**
+ * Client list se hide karna hai? (sirf 'hide' mode me; 'bottom' mode me koi hide nahi)
  * Admin power wale sab dekhte hain.
  */
 function rp_client_hidden_by_follow(int $clientId): bool
 {
+    if (rp_follow_mode() !== 'hide') return false;
     if (setting('rp_follow_hide_until', '1') !== '1') return false;
     if (rp_role_has_admin_power()) return false;
     $f = rp_next_followup($clientId);
@@ -318,9 +376,10 @@ function rp_client_hidden_by_follow(int $clientId): bool
     return !rp_follow_due((string)$f['next_follow_at']);
 }
 
-/** SQL — follow-up wale clients ko list se hatane ke liye */
+/** SQL — 'hide' mode me follow-up wale clients ko list se hatane ke liye ('bottom' me no-op) */
 function rp_follow_hide_sql(string $clientAlias = 'c'): string
 {
+    if (rp_follow_mode() !== 'hide') return '1=1';
     if (setting('rp_follow_hide_until', '1') !== '1') return '1=1';
     if (rp_role_has_admin_power()) return '1=1';
     return "NOT EXISTS (SELECT 1 FROM client_remarks fr WHERE fr.client_id = {$clientAlias}.id

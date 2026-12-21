@@ -360,39 +360,43 @@ if (q('export') === 'csv') {
     exit;
 }
 
-/* ---------- Metric buckets (user-specific if viewing a user) ---------- */
-$userArg = $viewUser ?: null;
-$collToday = collection_total($userArg, today(), today());
-$collYesterday = collection_total($userArg, date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('-1 day')));
-$collWeek = collection_total($userArg, date('Y-m-d', strtotime('monday this week')), today());
-$collMonth = collection_total($userArg, date('Y-m-01'), today());
-$collSixMonths = collection_total($userArg, date('Y-m-01', strtotime('-5 months')), today());
-$collYear = collection_total($userArg, date('Y-01-01'), today());
-$collTotal = collection_total($userArg);
+/* ---------- Metric buckets (v2.4: scope ke hisaab se — TL team, HR office, Member apna) ---------- */
+$bucketIds = $viewUser ? [(int)$viewUser]
+    : (function_exists('rp_view_scope_ids') ? rp_view_scope_ids('collections.view_all') : []);
+$collToday = collection_total_ids($bucketIds, today(), today());
+$collYesterday = collection_total_ids($bucketIds, date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('-1 day')));
+$collWeek = collection_total_ids($bucketIds, date('Y-m-d', strtotime('monday this week')), today());
+$collMonth = collection_total_ids($bucketIds, date('Y-m-01'), today());
+$collSixMonths = collection_total_ids($bucketIds, date('Y-m-01', strtotime('-5 months')), today());
+$collYear = collection_total_ids($bucketIds, date('Y-01-01'), today());
+$collTotal = collection_total_ids($bucketIds);
 
 /* ---------- User totals (sirf Admin) ---------- */
 $userTotals = [];
 if ($canViewAll) {
-    $userTotals = db()->query("SELECT u.id, u.username, u.role,
+    [$utScopeSql, $utScopeArgs] = function_exists('rp_view_scope_sql')
+        ? rp_view_scope_sql('u.id', 'collections.view_all') : ['1=1', []];
+    $stmt = db()->prepare("SELECT u.id, u.username, u.role,
         COUNT(DISTINCT c.id) AS entries,
         COALESCE(SUM(c.amount),0) AS total,
-        COALESCE(SUM(CASE WHEN c.collection_date >= '" . date('Y-m-01') . "' THEN c.amount ELSE 0 END),0) AS month_total
+        COALESCE(SUM(CASE WHEN c.collection_date >= ? THEN c.amount ELSE 0 END),0) AS month_total
         FROM users u LEFT JOIN collections c ON c.user_id = u.id
+        WHERE {$utScopeSql}
         GROUP BY u.id, u.username, u.role
-        ORDER BY total DESC")->fetchAll();
+        ORDER BY total DESC");
+    $stmt->execute(array_merge([date('Y-m-01')], $utScopeArgs));
+    $userTotals = $stmt->fetchAll();
 }
 $grandAll = max(1, array_sum(array_column($userTotals, 'total')));
 
 $allUsers = db()->query("SELECT id, username, role FROM users ORDER BY username ASC")->fetchAll();
 
-// DATA ISOLATION: client picker me sirf allowed clients
-if (can_view_all_clients()) {
-    $allClients = db()->query("SELECT id, client_name, company_name, mobile, plan, assigned_user_id FROM clients ORDER BY client_name ASC")->fetchAll();
-} else {
-    $stmt = db()->prepare("SELECT id, client_name, company_name, mobile, plan, assigned_user_id FROM clients WHERE assigned_user_id = ? ORDER BY client_name ASC");
-    $stmt->execute([(int)$me['id']]);
-    $allClients = $stmt->fetchAll();
-}
+// DATA ISOLATION: client picker me sirf scope wale clients (v2.4 PDF scope)
+[$cpScopeSql, $cpScopeArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('assigned_user_id', 'clients.view_all') : ['1=1', []];
+$stmt = db()->prepare("SELECT id, client_name, company_name, mobile, plan, assigned_user_id FROM clients WHERE {$cpScopeSql} ORDER BY client_name ASC");
+$stmt->execute($cpScopeArgs);
+$allClients = $stmt->fetchAll();
 
 $oldData = old();
 clear_old();

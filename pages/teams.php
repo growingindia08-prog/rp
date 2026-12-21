@@ -5,13 +5,14 @@
  */
 if (!defined('CRM_APP')) { exit; }
 $me = current_user();
-$canManage = rp_role_has_admin_power();
+// v2.4 PDF: Teams page sabko (view), manage sirf Admin/Manager. TL/Member sirf apni team.
+$canManage = can('teams.manage');
 $isLeader  = (($me['role'] ?? '') === 'Team Leader');
-if (!$canManage && !$isLeader) {
-    deny_access('Teams page sirf Admin / Manager / Technical / HR / Team Leader ke liye hai.');
+if (!can('teams.view')) {
+    deny_access('Teams page ka access aapko nahi hai (Settings → Access & Roles).');
 }
-// TL sirf apni team dekhe
-$myTeamOnly = $isLeader ? (int)($me['team_id'] ?? 0) : 0;
+// TL + Team Member sirf apni team dekhenge
+$myTeamOnly = ($isLeader || (($me['role'] ?? '') === 'Team Member')) ? (int)($me['team_id'] ?? 0) : 0;
 
 /* ---------------- Actions ---------------- */
 if (is_post()) {
@@ -93,9 +94,10 @@ if ($editId > 0) {
 }
 
 $teams = rp_teams_all();
+$isMemberRole = ((($me['role'] ?? '') === 'Team Member'));
 if ($myTeamOnly > 0) {
     $teams = array_values(array_filter($teams, fn($t) => (int)$t['id'] === $myTeamOnly));
-} elseif ($isLeader) {
+} elseif ($isLeader || $isMemberRole) {
     $teams = [];
 }
 
@@ -105,6 +107,10 @@ $unassigned = [];
 try {
     $all = db()->query("SELECT id, username, userid, role, team_id, team_leader_id, status, department FROM users ORDER BY role ASC, username ASC")->fetchAll();
 } catch (Throwable $e) { $all = []; }
+// v2.4: TL/Member ko sirf apni team ke members dikhen (unassigned list bhi nahi)
+if ($isLeader || $isMemberRole) {
+    $all = array_values(array_filter($all, fn($u) => $myTeamOnly > 0 && (int)$u['team_id'] === $myTeamOnly));
+}
 foreach ($all as $u) {
     $tid = (int)$u['team_id'];
     if ($tid > 0) $teamMembers[$tid][] = $u;

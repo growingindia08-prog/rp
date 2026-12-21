@@ -503,7 +503,7 @@ function ensure_v21(): void
             'coll_auto_client'      => '1',       // collection add hote hi client link/create
             'coll_edit_scope'       => 'managers',// managers | own | nobody
             'coll_assign_others'    => '0',       // non-admin doosre user ko assign kar sakta hai?
-            'dup_client_rule'       => 'name_mobile', // name_mobile | mobile
+            'dup_client_rule'       => 'mobile', // mobile = poore CRM me ek number ek baar (PDF rule) | name_mobile = purana halka rule
             'report_backdate_days'  => '7',       // kitne din purani report entry allowed
             'report_entry_others'   => '0',       // staff doosre user ki count bhar sakta hai?
             'report_show_amounts'   => '1',       // reports page par collection summary dikhe
@@ -634,6 +634,143 @@ function ensure_v22(): void
 /* ==================================================================
    v2.3 MIGRATION — roles, teams, follow-ups, inbox, tasks
    ================================================================== */
+/* ==================================================================
+   v2.4 (PDF updates) — user photo + user notifications table
+   ================================================================== */
+function ensure_v24(): void
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    if (!function_exists('db_ready') || !db_ready()) return;
+    try { if (setting('v24_ready', '0') === '1') return; } catch (Throwable $e) { return; }
+
+    $mysql = db_driver() === 'mysql';
+    $pk    = $mysql ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+    $int   = $mysql ? 'INT' : 'INTEGER';
+    $dt    = $mysql ? 'DATETIME' : 'DATETIME';
+    $eng   = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+
+    try {
+        $ucols = db_table_columns('users');
+        if (!in_array('photo', $ucols, true)) {
+            db()->exec("ALTER TABLE users ADD COLUMN photo VARCHAR(255) NOT NULL DEFAULT ''");
+        }
+    } catch (Throwable $e) { error_log('[RP-CRM] v24 photo: ' . $e->getMessage()); }
+
+    try {
+        db()->exec("CREATE TABLE IF NOT EXISTS user_notifications (
+            id {$pk},
+            user_id {$int} NOT NULL,
+            type VARCHAR(40) NOT NULL DEFAULT '',
+            title VARCHAR(160) NOT NULL DEFAULT '',
+            body VARCHAR(500) NOT NULL DEFAULT '',
+            page VARCHAR(40) NOT NULL DEFAULT '',
+            params VARCHAR(255) NOT NULL DEFAULT '',
+            is_read TINYINT NOT NULL DEFAULT 0,
+            created_at {$dt} NULL
+        ){$eng}");
+        try {
+            db()->exec($mysql
+                ? "CREATE INDEX idx_notif_user ON user_notifications (user_id, is_read)"
+                : "CREATE INDEX IF NOT EXISTS idx_notif_user ON user_notifications (user_id, is_read)");
+        } catch (Throwable $e) { /* index pehle se ho sakta hai */ }
+    } catch (Throwable $e) { error_log('[RP-CRM] v24 notifications: ' . $e->getMessage()); }
+
+    try {
+        if ((string)setting('rp_follow_mode', '') === '') set_setting('rp_follow_mode', 'bottom');
+        set_setting('v24_ready', '1');
+    } catch (Throwable $e) {}
+}
+
+/** User ko notification bhejo (bell me dikhega). Body me personal data
+ *  (mobile number aadi) NA daalein — sirf naam/title jaisi cheezein. */
+function rp_notify_user(int $userId, string $title, string $body, string $page = '', string $type = 'info'): void
+{
+    if ($userId <= 0) return;
+    try {
+        db()->prepare("INSERT INTO user_notifications (user_id, type, title, body, page, params, is_read, created_at)
+                      VALUES (?,?,?,?,?, '', 0, ?)")
+            ->execute([$userId, mb_substr($type, 0, 40), mb_substr($title, 0, 160), mb_substr($body, 0, 500), mb_substr($page, 0, 40), now()]);
+    } catch (Throwable $e) { /* notifications optional */ }
+}
+
+/** Meri unread notifications ki list + count */
+function rp_my_notifications(int $limit = 6): array
+{
+    $me = current_user();
+    if (!$me) return [];
+    try {
+        $stmt = db()->prepare("SELECT * FROM user_notifications WHERE user_id = ? ORDER BY id DESC LIMIT " . max(1, $limit));
+        $stmt->execute([(int)$me['id']]);
+        return $stmt->fetchAll() ?: [];
+    } catch (Throwable $e) { return []; }
+}
+
+function rp_my_unread_notif_count(): int
+{
+    $me = current_user();
+    if (!$me) return 0;
+    try {
+        $stmt = db()->prepare("SELECT COUNT(*) FROM user_notifications WHERE user_id = ? AND is_read = 0");
+        $stmt->execute([(int)$me['id']]);
+        return (int)$stmt->fetchColumn();
+    } catch (Throwable $e) { return 0; }
+}
+
+/** Image upload (app logo / user photo) — mime validate karke random naam se save.
+ *  @return array{ok:bool,path:string,error:string} path = repo-relative (assets/img/uploads/...) */
+function rp_handle_image_upload(?array $file, string $subdir, string $prefix = 'img', int $maxKb = 2048): array
+{
+    $fail = fn($m) => ['ok' => false, 'path' => '', 'error' => $m];
+    if (!$file || !isset($file['tmp_name']) || $file['tmp_name'] === '') {
+        return $fail('Koi file select nahi hui.');
+    }
+    $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) return $fail('File bahut badi hai (max ' . $maxKb . ' KB).');
+    if ($err !== UPLOAD_ERR_OK) return $fail('Upload fail hua (error ' . $err . '). Dobara try karein.');
+
+    $tmp = (string)$file['tmp_name'];
+    $isUploaded = is_uploaded_file($tmp);
+    if (!$isUploaded && !is_file($tmp)) return $fail('Uploaded file mili nahi.');
+
+    $size = (int)($file['size'] ?? (@filesize($tmp) ?: 0));
+    if ($size <= 0) return $fail('File khaali hai.');
+    if ($size > $maxKb * 1024) return $fail('File bahut badi hai (max ' . $maxKb . ' KB).');
+
+    $info = @getimagesize($tmp);
+    $allowed = [
+        'image/png'  => 'png',
+        'image/jpeg' => 'jpg',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif',
+    ];
+    if (!$info || empty($allowed[$info['mime'] ?? ''])) {
+        return $fail('Sirf PNG, JPG, WEBP ya GIF image allowed hai. (SVG security ke liye band hai — PNG/JPG upload karein.)');
+    }
+
+    $sub = preg_replace('/[^a-z0-9_\-]/i', '', $subdir) ?: 'misc';
+    $dirRel = 'assets/img/uploads/' . $sub;
+    $dirAbs = __DIR__ . '/../' . $dirRel;
+    if (!is_dir($dirAbs)) @mkdir($dirAbs, 0755, true);
+    $name = preg_replace('/[^a-z0-9_\-]/i', '', $prefix) . '_' . bin2hex(random_bytes(8)) . '.' . $allowed[$info['mime']];
+    $destAbs = $dirAbs . '/' . $name;
+
+    $moved = $isUploaded ? @move_uploaded_file($tmp, $destAbs) : @copy($tmp, $destAbs);
+    if (!$moved) return $fail('File save nahi ho payi — folder permission check karein (assets/img/uploads).');
+    @chmod($destAbs, 0644);
+    return ['ok' => true, 'path' => $dirRel . '/' . $name, 'error' => ''];
+}
+
+/** Uploads folder ki purani file hatana (path-safety ke saath) */
+function rp_delete_upload_file(string $rel): void
+{
+    $rel = ltrim($rel, '/');
+    if (!str_starts_with($rel, 'assets/img/uploads/')) return;
+    $abs = __DIR__ . '/../' . $rel;
+    if (is_file($abs)) @unlink($abs);
+}
+
 function ensure_v23(): void
 {
     static $done = false;
@@ -746,7 +883,7 @@ function ensure_v23(): void
 
         /* ---- settings defaults ---- */
         $defaults = [
-            'rp_admin_roles'         => 'Manager,Technical,HR',
+            'rp_admin_roles'         => 'Manager,Technical', // PDF v2.4: HR ko blanket admin-power nahi
             'rp_tl_scope'            => 'team',       // team = apne members + khud
             'rp_global_mobile_lock'  => '1',          // ek mobile poore CRM me ek baar
             'rp_show_owner_on_dupe'  => '1',          // duplicate par "kiske paas hai" dikhe
@@ -1192,7 +1329,10 @@ function coll_edit_scope(): string
 
 function dup_client_rule(): string
 {
-    return setting('dup_client_rule', 'name_mobile') === 'mobile' ? 'mobile' : 'name_mobile';
+    // v2.4 default STRICT 'mobile' (PDF rule: ek mobile number poore CRM me
+    // sirf ek baar — naam alag ho tab bhi duplicate). Admin Settings se
+    // 'name_mobile' par wapas kar sakta hai.
+    return setting('dup_client_rule', 'mobile') === 'name_mobile' ? 'name_mobile' : 'mobile';
 }
 
 /** Collection row edit allowed? */

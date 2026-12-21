@@ -386,7 +386,12 @@
       const el = document.createElement('div');
       el.className = 'msg' + (mine ? ' me' : '');
       el.id = 'msg-' + m.id;
-      el.innerHTML = `<div class="bubble"></div><div class="msg-meta">${m.time}${mine ? ' · Sent' : ''}</div>`;
+      const canEdit = mine;
+      const canDel = mine || (list.dataset && list.dataset.canDelete === '1');
+      const tools = (canEdit || canDel)
+        ? `<div class="msg-tools">${canEdit ? `<button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="${m.id}" title="Edit message">✎</button>` : ''}<button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="${m.id}" title="Delete message">🗑</button></div>`
+        : '';
+      el.innerHTML = `<div class="bubble"></div><div class="msg-meta">${m.time}${mine ? ' · Sent' : ''}</div>${tools}`;
       if (isGroup && !mine && m.sender_name) {
         const sn = document.createElement('div');
         sn.className = 'msg-sender';

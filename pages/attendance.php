@@ -390,10 +390,14 @@ if (is_post()) {
    Data isolation
    ========================================================= */
 $viewId = (int)q('user', '0');
-if (!can('attendance.view_all')) {
-    if ($viewId && $viewId !== (int)$me['id']) {
-        deny_access('Doosre user ki attendance dekhne ki permission aapke paas nahi hai.');
-    }
+// v2.4 PDF scope: HR poora office view, Team Leader sirf apni team, Member sirf khud
+$attScopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('attendance.view_all') : [];
+if ($attScopeIds && $viewId && !in_array($viewId, $attScopeIds, true)) {
+    deny_access('Doosre user ki attendance dekhne ki permission aapke paas nahi hai.');
+}
+if (!$canViewAll && !$viewId) {
+    $viewId = (int)$me['id'];
+} elseif (!$canViewAll && $attScopeIds && !in_array($viewId, $attScopeIds, true)) {
     $viewId = (int)$me['id'];
 }
 
@@ -1012,15 +1016,24 @@ if ($viewId) {
 /* =========================================================
    OVERVIEW (team dekhe jiske paas attendance.view_all ho)
    ========================================================= */
-if (!can('attendance.view_all')) {
-    deny_access('Poori team ki attendance dekhne ki permission aapke paas nahi hai.');
+if (!$canViewAll) {
+    deny_access('Team ki attendance dekhne ki permission aapke paas nahi hai.');
 }
-$users = db()->query("SELECT * FROM users ORDER BY username ASC")->fetchAll();
+[$ovScopeSql, $ovScopeArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('id', 'attendance.view_all') : ['1=1', []];
+[$ovCntSql, $ovCntArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('user_id', 'attendance.view_all') : ['1=1', []];
+$stmt = db()->prepare("SELECT * FROM users WHERE {$ovScopeSql} ORDER BY username ASC");
+$stmt->execute($ovScopeArgs);
+$users = $stmt->fetchAll();
 $onlineIds = active_user_ids(5);
+if ($ovScopeArgs) {
+    $onlineIds = array_values(array_intersect($onlineIds, array_map('intval', $ovScopeArgs)));
+}
 
 $attToday = ['Present' => 0, 'Absent' => 0, 'Leave' => 0];
-$stmt = db()->prepare("SELECT status, COUNT(*) c FROM attendance WHERE att_date = ? GROUP BY status");
-$stmt->execute([today()]);
+$stmt = db()->prepare("SELECT status, COUNT(*) c FROM attendance WHERE att_date = ? AND {$ovCntSql} GROUP BY status");
+$stmt->execute(array_merge([today()], $ovCntArgs));
 foreach ($stmt->fetchAll() as $r) $attToday[$r['status']] = (int)$r['c'];
 $notMarked = max(0, count($users) - array_sum($attToday));
 

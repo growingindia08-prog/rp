@@ -16,3 +16,9 @@ node_modules/
 Thumbs.db
 *.swp
 *~
+
+# Uploaded logo/photos (runtime files; dirs tracked via .gitkeep)
+assets/img/uploads/logo/*
+!assets/img/uploads/logo/.gitkeep
+assets/img/uploads/users/*
+!assets/img/uploads/users/.gitkeep

@@ -14,32 +14,24 @@ $weekStart     = date('Y-m-d', strtotime('monday this week'));
 $yearStart     = date('Y-01-01');
 
 /* =========================================================
-   CLIENT STATS  (User ko sirf apne clients)
+   CLIENT STATS  (v2.4 PDF scope: Manager/Tech/HR sab, TL sirf team, Member sirf apna)
    ========================================================= */
+[$clScopeSql, $clScopeArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('assigned_user_id', 'clients.view_all') : ['1=1', []];
 $statusCounts = [];
-if ($seeAllClients) {
-    foreach (db()->query("SELECT status, COUNT(*) AS c FROM clients GROUP BY status")->fetchAll() as $r) {
-        $statusCounts[$r['status']] = (int)$r['c'];
-    }
-} else {
-    $stmt = db()->prepare("SELECT status, COUNT(*) AS c FROM clients WHERE assigned_user_id = ? GROUP BY status");
-    $stmt->execute([$myId]);
-    foreach ($stmt->fetchAll() as $r) {
-        $statusCounts[$r['status']] = (int)$r['c'];
-    }
+$stmt = db()->prepare("SELECT status, COUNT(*) AS c FROM clients WHERE {$clScopeSql} GROUP BY status");
+$stmt->execute($clScopeArgs);
+foreach ($stmt->fetchAll() as $r) {
+    $statusCounts[$r['status']] = (int)$r['c'];
 }
 $totalClients  = array_sum($statusCounts);
 $statuses      = status_list();
 $activeClients = (int)($statusCounts['Active'] ?? 0) + (int)($statusCounts['Completed'] ?? 0);
 $hotLeads      = (int)($statusCounts['Hot'] ?? 0) + (int)($statusCounts['Prospect'] ?? 0) + (int)($statusCounts['Expected Closing'] ?? 0);
 
-if ($seeAllClients) {
-    $newThisMonth = (int)db()->query("SELECT COUNT(*) FROM clients WHERE created_at >= '{$monthStart} 00:00:00'")->fetchColumn();
-} else {
-    $stmt = db()->prepare("SELECT COUNT(*) FROM clients WHERE assigned_user_id = ? AND created_at >= ?");
-    $stmt->execute([$myId, $monthStart . ' 00:00:00']);
-    $newThisMonth = (int)$stmt->fetchColumn();
-}
+$stmt = db()->prepare("SELECT COUNT(*) FROM clients WHERE {$clScopeSql} AND created_at >= ?");
+$stmt->execute(array_merge($clScopeArgs, [$monthStart . ' 00:00:00']));
+$newThisMonth = (int)$stmt->fetchColumn();
 
 /* =========================================================
    USERS + TEAM ATTENDANCE  (sirf Admin)
@@ -49,17 +41,31 @@ $attToday = ['Present' => 0, 'Absent' => 0, 'Leave' => 0];
 $team = [];
 $onlineIds = [];
 if ($seeTeamStats) {
-    $totalUsers = (int)db()->query("SELECT COUNT(*) FROM users")->fetchColumn();
-    $onlineIds  = active_user_ids(5);
+    // v2.4: TL ko sirf apni team ke numbers (attendance scope), HR/Manager/Tech ko office-wide
+    [$attScopeSql, $attScopeArgs] = function_exists('rp_view_scope_sql')
+        ? rp_view_scope_sql('id', 'attendance.view_all') : ['1=1', []];
+    [$attCntSql, $attCntArgs] = function_exists('rp_view_scope_sql')
+        ? rp_view_scope_sql('user_id', 'attendance.view_all') : ['1=1', []];
+
+    $stmt = db()->prepare("SELECT COUNT(*) FROM users WHERE {$attScopeSql}");
+    $stmt->execute($attScopeArgs);
+    $totalUsers = (int)$stmt->fetchColumn();
+
+    $onlineIds = active_user_ids(5);
+    if ($attScopeArgs) {
+        $onlineIds = array_values(array_intersect($onlineIds, array_map('intval', $attScopeArgs)));
+    }
     $activeNow  = count($onlineIds);
     $offlineUsers = max(0, $totalUsers - $activeNow);
 
-    $stmt = db()->prepare("SELECT status, COUNT(*) c FROM attendance WHERE att_date = ? GROUP BY status");
-    $stmt->execute([today()]);
+    $stmt = db()->prepare("SELECT status, COUNT(*) c FROM attendance WHERE att_date = ? AND {$attCntSql} GROUP BY status");
+    $stmt->execute(array_merge([today()], $attCntArgs));
     foreach ($stmt->fetchAll() as $r) $attToday[$r['status']] = (int)$r['c'];
     $notMarked = max(0, $totalUsers - array_sum($attToday));
 
-    $team = db()->query("SELECT * FROM users ORDER BY status = 'Active' DESC, username ASC LIMIT 6")->fetchAll();
+    $stmt = db()->prepare("SELECT * FROM users WHERE {$attScopeSql} ORDER BY status = 'Active' DESC, username ASC LIMIT 6");
+    $stmt->execute($attScopeArgs);
+    $team = $stmt->fetchAll();
 }
 
 /* =========================================================
@@ -73,27 +79,24 @@ $myTodayAtt = $stmt->fetch() ?: null;
 /* =========================================================
    COLLECTIONS  (Admin = team, baaki = sirf apni)
    ========================================================= */
-$collScope = $seeTeamStats ? null : $myId;
-$collToday     = collection_total($collScope, today(), today());
-$collWeek      = collection_total($collScope, $weekStart, today());
-$collMonth     = collection_total($collScope, $monthStart, today());
-$collYear      = collection_total($collScope, $yearStart, today());
-$collTotal     = collection_total($collScope);
+$collScopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('collections.view_all') : [$myId];
+$collToday     = collection_total_ids($collScopeIds, today(), today());
+$collWeek      = collection_total_ids($collScopeIds, $weekStart, today());
+$collMonth     = collection_total_ids($collScopeIds, $monthStart, today());
+$collYear      = collection_total_ids($collScopeIds, $yearStart, today());
+$collTotal     = collection_total_ids($collScopeIds);
 $myCollectionMonth = collection_total($myId, $monthStart, today());
 
 /* =========================================================
-   RECENT CLIENTS (scoped)
+   RECENT CLIENTS (scoped — v2.4 PDF scope)
    ========================================================= */
-if ($seeAllClients) {
-    $recentClients = db()->query("SELECT c.*, u.username AS assigned_name FROM clients c
-        LEFT JOIN users u ON u.id = c.assigned_user_id ORDER BY c.created_at DESC LIMIT 7")->fetchAll();
-} else {
-    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name FROM clients c
-        LEFT JOIN users u ON u.id = c.assigned_user_id
-        WHERE c.assigned_user_id = ? ORDER BY c.created_at DESC LIMIT 7");
-    $stmt->execute([$myId]);
-    $recentClients = $stmt->fetchAll();
-}
+[$rcScopeSql, $rcScopeArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('c.assigned_user_id', 'clients.view_all') : ['1=1', []];
+$stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo FROM clients c
+    LEFT JOIN users u ON u.id = c.assigned_user_id
+    WHERE {$rcScopeSql} ORDER BY c.created_at DESC LIMIT 7");
+$stmt->execute($rcScopeArgs);
+$recentClients = $stmt->fetchAll();
 
 /* =========================================================
    EVENTS (visibility ke hisaab se — All / Personal / Selected)
@@ -116,7 +119,7 @@ $trend = [];
 $maxTrend = 0;
 for ($i = 6; $i >= 0; $i--) {
     $d = date('Y-m-d', strtotime("-{$i} days"));
-    $v = collection_total($collScope, $d, $d);
+    $v = collection_total_ids($collScopeIds, $d, $d);
     $maxTrend = max($maxTrend, $v);
     $trend[] = ['date' => $d, 'value' => $v];
 }
@@ -127,26 +130,27 @@ for ($i = 6; $i >= 0; $i--) {
 $performers = [];
 $maxPerformer = 1;
 if ($seeTeamStats) {
-    $performers = db()->query("SELECT u.id, u.username, u.role, COALESCE(SUM(c.amount),0) AS total
-        FROM users u LEFT JOIN collections c ON c.user_id = u.id AND c.collection_date >= '{$monthStart}'
-        GROUP BY u.id, u.username, u.role ORDER BY total DESC LIMIT 5")->fetchAll();
+    [$pfScopeSql, $pfScopeArgs] = function_exists('rp_view_scope_sql')
+        ? rp_view_scope_sql('u.id', 'collections.view_all') : ['1=1', []];
+    $stmt = db()->prepare("SELECT u.id, u.username, u.role, COALESCE(SUM(c.amount),0) AS total
+        FROM users u LEFT JOIN collections c ON c.user_id = u.id AND c.collection_date >= ?
+        WHERE {$pfScopeSql}
+        GROUP BY u.id, u.username, u.role ORDER BY total DESC LIMIT 5");
+    $stmt->execute(array_merge([$monthStart], $pfScopeArgs));
+    $performers = $stmt->fetchAll();
     $maxPerformer = max(1, ...array_map(fn($p) => (float)$p['total'], $performers ?: [['total' => 0]]));
 }
 
-if ($seeAllClients) {
-    $recentRemarks = db()->query("SELECT r.*, c.client_name, c.id AS cid, u.username AS by_name
-        FROM client_remarks r JOIN clients c ON c.id = r.client_id
-        LEFT JOIN users u ON u.id = r.created_by
-        ORDER BY r.remark_date DESC, r.remark_time DESC, r.id DESC LIMIT 6")->fetchAll();
-} else {
-    // User: sirf apne clients ke remarks
-    $stmt = db()->prepare("SELECT r.*, c.client_name, c.id AS cid
-        FROM client_remarks r JOIN clients c ON c.id = r.client_id
-        WHERE c.assigned_user_id = ?
-        ORDER BY r.remark_date DESC, r.remark_time DESC, r.id DESC LIMIT 6");
-    $stmt->execute([$myId]);
-    $recentRemarks = $stmt->fetchAll();
-}
+// v2.4: hamesha scope ke hisaab se (TL = team, Member = apna, HR/Manager/Tech = sab)
+[$rrScopeSql, $rrScopeArgs] = function_exists('rp_view_scope_sql')
+    ? rp_view_scope_sql('c.assigned_user_id', 'clients.view_all') : ['1=1', []];
+$stmt = db()->prepare("SELECT r.*, c.client_name, c.id AS cid, u.username AS by_name
+    FROM client_remarks r JOIN clients c ON c.id = r.client_id
+    LEFT JOIN users u ON u.id = r.created_by
+    WHERE {$rrScopeSql}
+    ORDER BY r.remark_date DESC, r.remark_time DESC, r.id DESC LIMIT 6");
+$stmt->execute($rrScopeArgs);
+$recentRemarks = $stmt->fetchAll();
 
 /* =========================================================
    v2.3 — DUE FOLLOW-UPS + MERI TASKS + ACTIVITY

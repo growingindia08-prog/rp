@@ -43,6 +43,33 @@ if (is_post()) {
         redirect('settings', ['tab' => 'general']);
     }
 
+    /* ---------- App logo (v2.4, sirf Admin) ---------- */
+    if ($action === 'upload_app_logo') {
+        if (!rp_is_super_admin()) {
+            flash('error', 'App logo sirf Admin badal sakta hai.');
+            redirect('settings', ['tab' => 'general']);
+        }
+        if (post_str('remove_logo') === '1') {
+            $oldLogo = setting('app_logo', '');
+            if ($oldLogo) rp_delete_upload_file($oldLogo);
+            set_setting('app_logo', '');
+            audit_log('app_logo_removed');
+            flash('success', 'App logo hata diya — default logo chalega.');
+            redirect('settings', ['tab' => 'general']);
+        }
+        $up = rp_handle_image_upload($_FILES['logo'] ?? null, 'logo', 'logo');
+        if (!$up['ok']) {
+            flash('error', $up['error']);
+            redirect('settings', ['tab' => 'general']);
+        }
+        $oldLogo = setting('app_logo', '');
+        if ($oldLogo && $oldLogo !== $up['path']) rp_delete_upload_file($oldLogo);
+        set_setting('app_logo', $up['path']);
+        audit_log('app_logo_uploaded');
+        flash('success', 'App logo update ho gaya. Sidebar me naya logo dikhega.');
+        redirect('settings', ['tab' => 'general']);
+    }
+
     /* ---------- Access & Roles (Admin only) ---------- */
     if ($action === 'save_perm_matrix') {
         if (!is_admin()) {
@@ -51,26 +78,24 @@ if (is_post()) {
         }
         $posted = $_POST['perm'] ?? [];
         $matrix = [];
+        $matrixRoles = ['Manager', 'Technical', 'HR', 'Team Leader', 'Team Member'];
         foreach (perm_all() as $key => $def) {
             if (!empty($def['locked'])) continue;
-            $matrix[$key] = [
-                'editor' => !empty($posted[$key]['editor']) ? 1 : 0,
-                'user'   => !empty($posted[$key]['user']) ? 1 : 0,
-            ];
+            $row = [];
+            foreach ($matrixRoles as $rName) {
+                $row[$rName] = !empty($posted[$key][$rName]) ? 1 : 0;
+            }
+            $matrix[$key] = $row;
         }
         perm_save_matrix($matrix);
         audit_log('settings_access_saved');
-        flash('success', 'Access rules save ho gaye — Editor aur User ko ab wahi screen/buttons dikhenge jo aapne allow kiye hain.');
+        flash('success', 'Access rules save ho gaye — har role ko ab wahi screen/buttons dikhenge jo aapne allow kiye hain.');
         redirect('settings', ['tab' => 'access']);
     }
 
     if ($action === 'perm_reset') {
         if (!is_admin()) { redirect('settings', ['tab' => 'access']); }
-        $matrix = [];
-        foreach (perm_all() as $key => $def) {
-            if (!empty($def['locked'])) continue;
-            $matrix[$key] = ['editor' => (int)$def['editor'], 'user' => (int)$def['user']];
-        }
+        $matrix = perm_default_matrix();
         perm_save_matrix($matrix);
         audit_log('settings_access_reset');
         flash('success', 'Access rules default par wapas aa gaye.');
@@ -144,7 +169,7 @@ if (is_post()) {
             redirect('settings', ['tab' => 'roles']);
         }
         $adminRoles = [];
-        foreach (['Manager', 'Technical', 'HR'] as $r) {
+        foreach (['Manager', 'Technical'] as $r) {
             if (post_str('adminrole_' . $r) === '1') $adminRoles[] = $r;
         }
         set_setting('rp_admin_roles', implode(',', $adminRoles));
@@ -165,6 +190,10 @@ if (is_post()) {
         $mgrSettings = post_str('rp_manager_can_settings') === '1' ? '1' : '0';
         set_setting('rp_manager_can_settings', $mgrSettings);
 
+        $followMode = post_str('rp_follow_mode');
+        if (in_array($followMode, ['bottom', 'hide', 'off'], true)) {
+            set_setting('rp_follow_mode', $followMode);
+        }
         $grace = max(0, min(72, post_int('rp_follow_grace_hours')));
         set_setting('rp_follow_grace_hours', (string)$grace);
         $stale = max(1, min(90, post_int('rp_client_stale_days')));
@@ -682,6 +711,32 @@ require __DIR__ . '/../partials/header.php';
         </form>
 
         <div class="card">
+          <div class="card-head">
+            <div><div class="card-title"><?= icon('image', 17) ?> App Logo (PDF v2.4)</div>
+            <div class="card-sub">Sirf <b>Admin</b> logo badal sakta hai. PNG/JPG/WebP/GIF, max 2 MB — sidebar me dikhega.</div></div>
+          </div>
+          <div class="card-body" style="display:grid;gap:12px">
+            <?php if (setting('app_logo', '')): ?>
+              <div style="display:flex;align-items:center;gap:12px">
+                <img src="<?= e(base_url()) ?>/<?= e(setting('app_logo')) ?>" alt="Current app logo" style="height:48px;width:auto;border-radius:8px;border:1px solid var(--border);background:#fff;padding:4px">
+                <span class="hint" style="margin:0">Abhi ye custom logo chal raha hai.</span>
+              </div>
+            <?php else: ?>
+              <p class="hint" style="margin:0">Abhi default logo chal raha hai. Neeche se apna logo upload karein.</p>
+            <?php endif; ?>
+            <form method="post" enctype="multipart/form-data" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="upload_app_logo">
+              <input type="hidden" name="tab" value="general">
+              <input type="file" name="logo" accept=".png,.jpg,.jpeg,.webp,.gif" class="input" style="max-width:300px" <?= rp_is_super_admin() ? '' : 'disabled' ?>>
+              <button class="btn btn-primary btn-sm" type="submit" <?= rp_is_super_admin() ? '' : 'disabled' ?>><?= icon('check', 14) ?> Upload Logo</button>
+              <?php if (setting('app_logo', '')): ?><button class="btn btn-ghost btn-sm" type="submit" name="remove_logo" value="1" <?= rp_is_super_admin() ? '' : 'disabled' ?>>Remove (default par wapas)</button><?php endif; ?>
+            </form>
+            <?php if (!rp_is_super_admin()): ?><p class="hint" style="margin:0">Logo badalna sirf Admin ke liye hai — aap sirf dekh sakte hain.</p><?php endif; ?>
+          </div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><div class="card-title"><?= icon('briefcase', 17) ?> App info</div></div>
           <div class="card-body" style="padding:6px 20px">
             <div class="detail-row"><span class="dr-label">Version</span><span class="dr-value">v<?= e(cfg('version', '1.0.0')) ?></span></div>
@@ -721,14 +776,11 @@ require __DIR__ . '/../partials/header.php';
               <b>Technical</b><span>Poore CRM ka access</span>
               <input type="checkbox" name="adminrole_Technical" value="1" <?= in_array('Technical', rp_admin_power_roles(), true) ? 'checked' : '' ?>>
             </label>
-            <label class="role-card <?= in_array('HR', rp_admin_power_roles(), true) ? 'on' : '' ?>">
-              <b>HR</b><span>Poore CRM ka access</span>
-              <input type="checkbox" name="adminrole_HR" value="1" <?= in_array('HR', rp_admin_power_roles(), true) ? 'checked' : '' ?>>
-            </label>
+            <div class="role-card locked"><b>HR</b><span>Jo Access tab me ON hai sirf wahi — khaaskar attendance/reports view, client create/delete OFF (PDF table)</span><span class="role-pill violet">Permission based</span></div>
             <div class="role-card locked"><b>Team Leader</b><span>Sirf apne team members ka data</span><span class="role-pill violet">Team only</span></div>
             <div class="role-card locked"><b>Team Member</b><span>Sirf apna data</span><span class="role-pill slate">Own only</span></div>
           </div>
-          <div class="notice"><?= icon('info', 14) ?><span>Team Leader kise kahein — <a href="<?= e(url('teams')) ?>"><b>Teams</b></a> page se team banayein aur leader chunein. Users page par bhi har user ka Team / Team Leader set hota hai.</span></div>
+          <div class="notice"><?= icon('info', 14) ?><span><b>v2.4 PDF update:</b> HR ab "All as Admin" nahi hai — HR ko poora access sirf Access &amp; Roles tab ke toggles se milega. Manager + Technical abhi bhi poora CRM dekh sakte hain.<br>Team Leader kise kahein — <a href="<?= e(url('teams')) ?>"><b>Teams</b></a> page se team banayein aur leader chunein. Users page par bhi har user ka Team / Team Leader set hota hai.</span></div>
         </div>
 
         <div class="divider"></div>
@@ -772,10 +824,20 @@ require __DIR__ . '/../partials/header.php';
             <span class="check-copy"><strong>Status/remark ki date future me na ja sake</strong>
               <span>Remark ki date aaj tak hi — future ke liye "Next follow-up" field hai.</span></span>
           </label>
+          <div class="field">
+            <label class="label">Future follow-up ka mode (PDF final rule)</label>
+            <select class="select" name="rp_follow_mode" style="max-width:420px">
+              <?php $fm = rp_follow_mode(); ?>
+              <option value="bottom" <?= $fm === 'bottom' ? 'selected' : '' ?>>Bottom list (recommended) — future follow-up client sabse neeche, "Future Follow-ups" view me dikhega</option>
+              <option value="hide" <?= $fm === 'hide' ? 'selected' : '' ?>>Hide — follow-up time tak client list se gayab (sirf purane mode)</option>
+              <option value="off" <?= $fm === 'off' ? 'selected' : '' ?>>Off — koi khaas handling nahi, normal list</option>
+            </select>
+            <span class="hint">Ek hi calendar se date + time chuniye (remark date future bhi ho sakti hai). Time aate hi client wapas top par bhi aa sakta hai — neeche wala toggle dekhein.</span>
+          </div>
           <label class="check-row">
             <input type="checkbox" name="rp_follow_hide_until" value="1" <?= setting('rp_follow_hide_until', '1') === '1' ? 'checked' : '' ?>>
-            <span class="check-copy"><strong>Follow-up tak client list se hide rahe</strong>
-              <span>Admin ko hamesha sab dikhta hai. Member ko client tab dikhega jab follow-up ka time aa jaye.</span></span>
+            <span class="check-copy"><strong>(Purana) Follow-up tak client hide — sirf "Hide" mode me lagu</strong>
+              <span>Mode "Bottom list" par hai to ye checkbox kaam nahi karega — client neeche jayega, gayab nahi hoga.</span></span>
           </label>
           <label class="check-row">
             <input type="checkbox" name="rp_follow_require_time" value="1" <?= setting('rp_follow_require_time', '1') === '1' ? 'checked' : '' ?>>
@@ -856,8 +918,8 @@ require __DIR__ . '/../partials/header.php';
     <section class="sp" data-tab="access">
       <div class="sp-head">
         <h2><?= icon('shield', 19) ?> Access &amp; Roles</h2>
-        <p><b>Admin ke paas hamesha poora access rehta hai.</b> Yahan tay karein ki <b>Editor</b> aur <b>User</b> ko kya kya karne dena hai —
-           jo band (OFF) kar denge, wo unke screen par dikhega hi nahi.</p>
+        <p><b>Admin ke paas hamesha poora access rehta hai.</b> Yahan tay karein ki <b>Manager, Technical, HR, Team Leader</b> aur <b>Team Member</b> ko kya kya karne dena hai —
+           jo band (OFF) kar denge, wo unke screen par dikhega hi nahi. <b>Team Leader ko sirf apni team</b>, aur <b>Team Member ko sirf apna data</b> dikhega (ye scope permission OFF/ON se alag, hamesha lagu rehta hai).</p>
       </div>
 
       <div class="sp-stack">
@@ -873,14 +935,14 @@ require __DIR__ . '/../partials/header.php';
           <div class="card-head">
             <div>
               <div class="card-title"><?= icon('users', 17) ?> Role-wise permissions</div>
-              <div class="card-sub">Editor aur User ke liye alag-alag — jo aapki team ko chahiye wahi ON rakhein</div>
+              <div class="card-sub">Har role ke liye alag-alag — jo aapki team ko chahiye wahi ON rakhein</div>
             </div>
             <div class="card-actions"><span class="badge indigo"><?= count(perm_all()) ?> permissions</span></div>
           </div>
 
           <div class="card-body" style="padding-top:12px">
-            <div class="perm-head-row">
-              <span>Permission</span><span style="text-align:center">Editor</span><span style="text-align:center">User</span>
+            <div class="perm-head-row" style="grid-template-columns:minmax(0,1fr) 84px 84px 84px 100px 104px">
+              <span>Permission</span><span style="text-align:center">Manager</span><span style="text-align:center">Technical</span><span style="text-align:center">HR</span><span style="text-align:center">Team Leader</span><span style="text-align:center">Team Member</span>
             </div>
 
             <?php foreach ($permGroups as $gKey => $group): ?>
@@ -891,28 +953,27 @@ require __DIR__ . '/../partials/header.php';
                 </div>
                 <?php foreach ($group['perms'] as $pKey => $p): ?>
                   <?php $locked = !empty($p['locked']); ?>
-                  <div class="perm-row">
+                  <div class="perm-row" style="grid-template-columns:minmax(0,1fr) 84px 84px 84px 100px 104px">
                     <div>
                       <div class="perm-name"><?= e($p['label']) ?></div>
                       <div class="perm-desc"><?= e($p['desc']) ?></div>
                     </div>
                     <?php if ($locked): ?>
-                      <div class="perm-locked" title="Security ke liye sirf Admin">SIRF ADMIN</div>
+                      <div class="perm-locked" style="grid-column:auto" title="Security ke liye sirf Admin">🔒</div>
+                      <div class="perm-locked" style="grid-column:auto" title="Security ke liye sirf Admin">🔒</div>
+                      <div class="perm-locked" style="grid-column:auto" title="Security ke liye sirf Admin">🔒</div>
+                      <div class="perm-locked" style="grid-column:auto" title="Sirf Admin">🔒</div>
+                      <div class="perm-locked" style="grid-column:auto" title="Sirf Admin">🔒</div>
                     <?php else: ?>
+                      <?php foreach (['Manager', 'Technical', 'HR', 'Team Leader', 'Team Member'] as $roleName): ?>
                       <label class="switch">
-                        <input type="hidden" name="perm[<?= e($pKey) ?>][editor]" value="0">
-                        <input type="checkbox" name="perm[<?= e($pKey) ?>][editor]" value="1"
-                          <?= !empty($permMatrix[$pKey]['editor']) ? 'checked' : '' ?> <?= is_admin() ? '' : 'disabled' ?>
-                          aria-label="<?= e($p['label']) ?> — Editor">
+                        <input type="hidden" name="perm[<?= e($pKey) ?>][<?= e($roleName) ?>]" value="0">
+                        <input type="checkbox" name="perm[<?= e($pKey) ?>][<?= e($roleName) ?>]" value="1"
+                          <?= !empty($permMatrix[$pKey][$roleName]) ? 'checked' : '' ?> <?= is_admin() ? '' : 'disabled' ?>
+                          aria-label="<?= e($p['label']) ?> — <?= e($roleName) ?>">
                         <span class="switch-ui"></span>
                       </label>
-                      <label class="switch">
-                        <input type="hidden" name="perm[<?= e($pKey) ?>][user]" value="0">
-                        <input type="checkbox" name="perm[<?= e($pKey) ?>][user]" value="1"
-                          <?= !empty($permMatrix[$pKey]['user']) ? 'checked' : '' ?> <?= is_admin() ? '' : 'disabled' ?>
-                          aria-label="<?= e($p['label']) ?> — User">
-                        <span class="switch-ui"></span>
-                      </label>
+                      <?php endforeach; ?>
                     <?php endif; ?>
                   </div>
                 <?php endforeach; ?>

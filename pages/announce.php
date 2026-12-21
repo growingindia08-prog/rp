@@ -8,7 +8,7 @@ if (setting('rp_announce_enabled', '1') !== '1') {
     redirect('dashboard');
 }
 $me = current_user();
-$canPost = rp_role_has_admin_power();
+$canPost = can('announce.post');   // v2.4: Admin/Manager/Technical/HR hi bhej sakte hain
 
 if (is_post() && post_str('action') === 'add_announcement') {
     if (!$canPost) deny_access('Announcement sirf Admin / Manager / Technical / HR de sakte hain.');

@@ -10,6 +10,16 @@ if (!$me) { redirect_to(login_url()); }
 $activePage = $activePage ?? 'dashboard';
 $pageTitle = $pageTitle ?? 'Dashboard';
 $appName = setting('app_name', 'RP Master CRM');
+$appLogo = setting('app_logo', '');
+// v2.4: bell me reassignment notifications (sirf client NAME, number kabhi nahi)
+$myNotifs = [];
+$myNotifUnread = 0;
+if (function_exists('rp_my_notifications')) {
+    try {
+        $myNotifs = rp_my_notifications((int)$me['id'], 8);
+        $myNotifUnread = rp_my_unread_notif_count((int)$me['id']);
+    } catch (Throwable $e) { $myNotifs = []; $myNotifUnread = 0; }
+}
 $unreadChats = unread_count();
 $isAdmin = is_admin();
 $isEditor = is_editor();
@@ -42,6 +52,7 @@ if (can('clients.import')) {
 // Team workspace — sabke liye useful
 $teamNav = [];
 $teamNav[] = ['directory', 'Directory', 'users', null];
+if (can('teams.view')) $teamNav[] = ['teams', 'Teams', 'users', null];
 if (setting('rp_tasks_enabled', '1') === '1')      $teamNav[] = ['tasks', 'Tasks', 'list', null];
 if (setting('rp_announce_enabled', '1') === '1')   $teamNav[] = ['announce', 'Announcements', 'bell', null];
 if ($teamNav) $nav['Team'] = $teamNav;
@@ -70,12 +81,21 @@ try {
     $unreadMessages = $stmt->fetchAll();
 } catch (Throwable $e) { $unreadMessages = []; }
 
-$notifCount = $unreadChats + count($todayEvents);
+$notifCount = $unreadChats + count($todayEvents) + $myNotifUnread;
 
-// Chat drawer users
+// Chat drawer users (PDF v2.4: Team Leader ko sirf apni team dikhe)
 try {
-    $stmt = db()->prepare("SELECT * FROM users WHERE id <> ? ORDER BY status = 'Active' DESC, username ASC");
-    $stmt->execute([$me['id']]);
+    $drawerSql = "SELECT * FROM users WHERE id <> ?";
+    $drawerArgs = [(int)$me['id']];
+    if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
+        $dIds = rp_view_scope_ids('users.view', $me);
+        if ($dIds) {
+            $drawerSql .= " AND id IN (" . implode(',', array_fill(0, count($dIds), '?')) . ")";
+            foreach ($dIds as $v) $drawerArgs[] = $v;
+        }
+    }
+    $stmt = db()->prepare($drawerSql . " ORDER BY status = 'Active' DESC, username ASC");
+    $stmt->execute($drawerArgs);
     $chatUsers = $stmt->fetchAll();
     $activeIds = active_user_ids(5);
 } catch (Throwable $e) { $chatUsers = []; $activeIds = []; }
@@ -100,7 +120,7 @@ try {
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-inner">
       <a class="brand" href="<?= e(url('dashboard')) ?>">
-        <span class="brand-mark" aria-hidden="true"><img src="<?= e(base_url()) ?>/assets/img/brand.svg" alt="" width="26" height="26" draggable="false"></span>
+        <span class="brand-mark" aria-hidden="true"><?php if (!empty($appLogo)): ?><img src="<?= e(base_url()) ?>/<?= e($appLogo) ?>" alt="<?= e($appName) ?>" width="26" height="26" draggable="false" style="object-fit:contain;border-radius:6px"><?php else: ?><img src="<?= e(base_url()) ?>/assets/img/brand.svg" alt="" width="26" height="26" draggable="false"><?php endif; ?></span>
         <div class="brand-text">
           <div class="brand-name"><?= e($appName) ?></div>
           <div class="brand-sub">CRM Suite</div>
@@ -130,7 +150,7 @@ try {
           </div>
         </div>
         <div class="side-user">
-          <div class="avatar avatar-sm" style="background: <?= e(avatar_color($me['username'])) ?>"><?= e(initials($me['username'])) ?></div>
+          <?= avatar_html($me, 'avatar-sm') ?>
           <div class="side-user-meta">
             <div class="side-user-name"><?= e($me['username']) ?></div>
             <div class="side-user-role"><?= e($me['role']) ?></div>
@@ -184,6 +204,15 @@ try {
               <span><?= count($todayEvents) ?> events today · <?= (int)$unreadChats ?> unread messages</span>
             </div>
             <div class="notif-list">
+              <?php foreach ($myNotifs as $nt): ?>
+                <a class="notif-item" href="<?= e(url('clients')) ?>">
+                  <span class="notif-icon"><?= icon('bell', 15) ?></span>
+                  <span class="notif-body">
+                    <span class="notif-title"><?= e($nt['title']) ?></span>
+                    <span class="notif-sub"><?= e($nt['body']) ?> · <?= e(time_ago($nt['created_at'])) ?></span>
+                  </span>
+                </a>
+              <?php endforeach; ?>
               <?php foreach ($unreadMessages as $m): ?>
                 <a class="notif-item" href="<?= e(url('chats', ['user' => $m['sender_id']])) ?>">
                   <span class="notif-icon"><?= icon('chat', 15) ?></span>
@@ -202,13 +231,14 @@ try {
                   </span>
                 </a>
               <?php endforeach; ?>
-              <?php if (!$unreadMessages && !$todayEvents): ?>
+              <?php if (!$myNotifs && !$unreadMessages && !$todayEvents): ?>
                 <div class="dd-note">Koi naya notification nahi hai. Aap up-to-date hain 🎉</div>
               <?php endif; ?>
             </div>
             <div class="dd-sep"></div>
             <a class="dd-item" href="<?= e(url('calendar')) ?>"><?= icon('calendar', 15) ?> View full calendar</a>
             <a class="dd-item" href="<?= e(url('chats')) ?>"><?= icon('chat', 15) ?> Open chats</a>
+            <?php if ($myNotifUnread): ?><button class="dd-item" type="button" id="markNotifReadBtn"><?= icon('check', 15) ?> Mark notifications read</button><?php endif; ?>
           </div>
         </div>
 
@@ -225,7 +255,7 @@ try {
         <!-- User menu -->
         <div class="dropdown">
           <button class="topbar-user" type="button" data-dropdown="userMenu">
-            <div class="avatar avatar-sm" style="background: <?= e(avatar_color($me['username'])) ?>"><?= e(initials($me['username'])) ?></div>
+            <?= avatar_html($me, 'avatar-sm') ?>
             <div class="tu-meta">
               <div class="tu-name"><?= e($me['username']) ?></div>
               <div class="tu-role"><?= e($me['role']) ?></div>
@@ -261,6 +291,17 @@ try {
 
     <main class="page">
       <?= flash_html() ?>
+      <?php if (!empty($_SESSION['__imp_admin'])): ?>
+        <div class="alert alert-amber" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <strong>Admin view: aap <?= e($me['username']) ?> (<?= e($me['role']) ?>) ke roop me hain.</strong>
+          <span style="flex:1;min-width:180px">Jo changes honge wo issi user ke naam se save honge. Asli Admin account <?= e((int)$_SESSION['__imp_admin']) ?> hai.</span>
+          <form method="post" action="<?= e(base_url()) ?>/index.php" style="display:inline">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="unswitch_user">
+            <button class="btn btn-primary btn-sm" type="submit"><?= icon('arrow-left', 14) ?> Back to Admin</button>
+          </form>
+        </div>
+      <?php endif; ?>
       <?php if ($isAdmin && fresh_install_notice()): ?>
         <?php $__demoSeeded = ((string)(function_exists('setting') ? setting('demo_seeded') : '') === '1'); ?>
         <div class="db-warn" role="alert">
