@@ -1,0 +1,20 @@
+# tools/ — Windows helper scripts (.bat / .ps1)
+# Ye server par chalne ke liye nahi hain (Linux Apache inhe execute nahi karta) —
+# user inhe download karke apne Windows PC par chalata hai. Isliye:
+#   • ForceType  → browser page ki tarah render na kare
+#   • attachment → seedha download ho
+<IfModule mod_headers.c>
+  <FilesMatch "\.(bat|ps1)$">
+    ForceType application/octet-stream
+    Header set Content-Disposition "attachment"
+    Header set X-Content-Type-Options "nosniff"
+  </FilesMatch>
+</IfModule>
+<IfModule !mod_headers.c>
+  <FilesMatch "\.(bat|ps1)$">
+    ForceType application/octet-stream
+  </FilesMatch>
+</IfModule>
+
+# Directory listing band
+Options -Indexes

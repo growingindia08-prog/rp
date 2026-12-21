@@ -1,0 +1,118 @@
+# ============================================================
+# RP Master CRM — Apache config (XAMPP + Hostinger)
+# ============================================================
+
+Options -Indexes
+DirectoryIndex index.php
+
+# ---------- Security headers ----------
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  # X-Frame-Options hata diya gaya hai — app ko preview/iframe me kholne ki
+  # zarurat pad sakti hai. Chahiye to neeche wali line uncomment karein:
+  # Header set X-Frame-Options "SAMEORIGIN"
+  Header set Referrer-Policy "same-origin"
+  Header set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
+  Header set X-Robots-Tag "noindex, nofollow, noarchive"
+  Header unset X-Powered-By
+</IfModule>
+
+# Server / PHP version signature hide
+ServerSignature Off
+
+# ---------- Internal folders direct access se band ----------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(includes|partials|storage)(/|$) - [F,L]
+</IfModule>
+
+# includes / partials folder me koi index na chale (defense in depth)
+<IfModule mod_authz_core.c>
+  <FilesMatch "^(functions|db|auth|init|schema|seed|links|excel|mailer|locations)\.php$">
+    Require all denied
+  </FilesMatch>
+</IfModule>
+
+# ---------- Sensitive files block ----------
+# .bat/.ps1 (tools/ folder) yahan block NAHI hain — wo user ke PC par chalne wale
+# helper scripts hain jo download hone chahiye (tools/.htaccess unhe attachment bana deta hai).
+<FilesMatch "\.(sql|log|md|ini|json|lock|bak|sqlite|sqlite3|sh|yml|yaml|dist|txt)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# config.php ko direct browser access se rokna
+<Files "config.local.php">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</Files>
+
+<Files "config.php">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</Files>
+
+# ---------- PWA: installable app ----------
+# manifest PHP se banta hai (app naam setting se aata hai)
+AddType application/manifest+json .webmanifest
+
+<Files "sw.js">
+  <IfModule mod_headers.c>
+    Header set Cache-Control "no-cache, must-revalidate"
+    Header set Service-Worker-Allowed "/"
+  </IfModule>
+</Files>
+
+<Files "manifest.php">
+  <IfModule mod_headers.c>
+    Header set Cache-Control "public, max-age=3600"
+  </IfModule>
+</Files>
+
+# ---------- Static asset caching ----------
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 7 days"
+  ExpiresByType application/javascript "access plus 7 days"
+  # Service worker ko browser hamesha fresh check kare
+  <Files "sw.js">
+    ExpiresActive Off
+  </Files>
+  ExpiresByType image/svg+xml "access plus 30 days"
+  ExpiresByType image/png "access plus 30 days"
+</IfModule>
+
+# ---------- UTF-8 ----------
+AddDefaultCharset UTF-8
+
+# ---------- Optional: HTTPS force (Hostinger par SSL active hone ke baad uncomment karein) ----------
+# <IfModule mod_rewrite.c>
+#   RewriteEngine On
+#   RewriteCond %{HTTPS} off
+#   RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# </IfModule>
+
+# ---------- CSS / JS cache ----------
+# Deploy ke baad purani file kabhi na dikhe: hosting (LiteSpeed / CDN) aur browser
+# dono har baar revalidate karte hain. File badli to ?v= (content hash) bhi naya —
+# phir bhi purana na aaye, isliye ye header bhi lagaya hai.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(css|js)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
