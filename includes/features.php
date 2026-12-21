@@ -643,6 +643,17 @@ function ensure_v24(): void
     if ($done) return;
     $done = true;
     if (!function_exists('db_ready') || !db_ready()) return;
+
+    // Photo column HAR boot par verify karo — agar pehli baar ALTER fail ho
+    // gaya ho (jaise XAMPP fresh install par order ki wajah se) to v24_ready
+    // flag ke bawajood dobara add ho jaye. Warna dashboard/clients ke
+    // SELECT u.photo queries crash (Unknown Error) karte hain.
+    try {
+        if (!in_array('photo', db_table_columns('users'), true)) {
+            db()->exec("ALTER TABLE users ADD COLUMN photo VARCHAR(255) NOT NULL DEFAULT ''");
+        }
+    } catch (Throwable $e) { error_log('[RP-CRM] v24 photo: ' . $e->getMessage()); }
+
     try { if (setting('v24_ready', '0') === '1') return; } catch (Throwable $e) { return; }
 
     $mysql = db_driver() === 'mysql';
@@ -650,13 +661,6 @@ function ensure_v24(): void
     $int   = $mysql ? 'INT' : 'INTEGER';
     $dt    = $mysql ? 'DATETIME' : 'DATETIME';
     $eng   = $mysql ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
-
-    try {
-        $ucols = db_table_columns('users');
-        if (!in_array('photo', $ucols, true)) {
-            db()->exec("ALTER TABLE users ADD COLUMN photo VARCHAR(255) NOT NULL DEFAULT ''");
-        }
-    } catch (Throwable $e) { error_log('[RP-CRM] v24 photo: ' . $e->getMessage()); }
 
     try {
         db()->exec("CREATE TABLE IF NOT EXISTS user_notifications (

@@ -92,7 +92,8 @@ $myCollectionMonth = collection_total($myId, $monthStart, today());
    ========================================================= */
 [$rcScopeSql, $rcScopeArgs] = function_exists('rp_view_scope_sql')
     ? rp_view_scope_sql('c.assigned_user_id', 'clients.view_all') : ['1=1', []];
-$stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo FROM clients c
+$dashPhotoSel = in_array('photo', db_table_columns('users'), true) ? 'u.photo AS assigned_photo' : "'' AS assigned_photo";
+$stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, {$dashPhotoSel} FROM clients c
     LEFT JOIN users u ON u.id = c.assigned_user_id
     WHERE {$rcScopeSql} ORDER BY c.created_at DESC LIMIT 7");
 $stmt->execute($rcScopeArgs);

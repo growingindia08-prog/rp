@@ -393,15 +393,16 @@ $pages = max(1, (int)ceil($total / $perPage));
 $pageNum = min($pageNum, $pages);
 $offset = ($pageNum - 1) * $perPage;
 
+$photoSel = in_array('photo', db_table_columns('users'), true) ? 'u.photo' : "''";
 if ($view === 'board') {
     // Pipeline board me saare matching clients (pagination nahi)
-    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
+    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, {$photoSel} AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
         LEFT JOIN users u ON u.id = c.assigned_user_id
         {$whereSql} ORDER BY {$orderSql}");
     $stmt->execute($args);
     $clients = $stmt->fetchAll();
 } else {
-    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, u.photo AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
+    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name, {$photoSel} AS assigned_photo, {$maxExpr} AS follow_at FROM clients c
         LEFT JOIN users u ON u.id = c.assigned_user_id
         {$whereSql} ORDER BY {$orderSql} LIMIT {$perPage} OFFSET {$offset}");
     $stmt->execute($args);
