@@ -1,0 +1,41 @@
+<?php
+/**
+ * Indian states + major cities (Client Location dropdowns ke liye).
+ * Naye state/city add karne ho to bas yahan add karo.
+ */
+return [
+    'Andhra Pradesh'   => ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Nellore', 'Kurnool', 'Tirupati', 'Rajahmundry'],
+    'Arunachal Pradesh'=> ['Itanagar', 'Naharlagun', 'Pasighat', 'Tawang'],
+    'Assam'            => ['Guwahati', 'Dibrugarh', 'Silchar', 'Jorhat', 'Tezpur'],
+    'Bihar'            => ['Patna', 'Gaya', 'Bhagalpur', 'Muzaffarpur', 'Darbhanga', 'Purnia'],
+    'Chhattisgarh'     => ['Raipur', 'Bhilai', 'Bilaspur', 'Korba', 'Durg'],
+    'Delhi'            => ['New Delhi', 'Dwarka', 'Rohini', 'Saket', 'Karol Bagh'],
+    'Goa'              => ['Panaji', 'Margao', 'Vasco da Gama', 'Mapusa', 'Ponda'],
+    'Gujarat'          => ['Ahmedabad', 'Surat', 'Vadodara', 'Rajkot', 'Bhavnagar', 'Jamnagar', 'Gandhinagar', 'Junagadh', 'Anand', 'Navsari', 'Morbi', 'Mehsana'],
+    'Haryana'          => ['Gurugram', 'Faridabad', 'Panipat', 'Ambala', 'Karnal', 'Hisar', 'Rohtak'],
+    'Himachal Pradesh' => ['Shimla', 'Mandi', 'Solan', 'Dharamshala', 'Kullu'],
+    'Jharkhand'        => ['Ranchi', 'Jamshedpur', 'Dhanbad', 'Bokaro', 'Hazaribagh'],
+    'Karnataka'        => ['Bengaluru', 'Mysuru', 'Mangaluru', 'Hubballi', 'Belagavi', 'Davangere', 'Shivamogga'],
+    'Kerala'           => ['Thiruvananthapuram', 'Kochi', 'Kozhikode', 'Thrissur', 'Kollam', 'Kannur'],
+    'Madhya Pradesh'   => ['Indore', 'Bhopal', 'Jabalpur', 'Gwalior', 'Ujjain', 'Sagar'],
+    'Maharashtra'      => ['Mumbai', 'Pune', 'Nagpur', 'Nashik', 'Thane', 'Aurangabad', 'Solapur', 'Kolhapur', 'Amravati', 'Navi Mumbai'],
+    'Manipur'          => ['Imphal', 'Thoubal', 'Churachandpur'],
+    'Meghalaya'        => ['Shillong', 'Tura', 'Jowai'],
+    'Mizoram'          => ['Aizawl', 'Lunglei', 'Champhai'],
+    'Nagaland'         => ['Kohima', 'Dimapur', 'Mokokchung'],
+    'Odisha'           => ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Puri', 'Sambalpur', 'Berhampur'],
+    'Punjab'           => ['Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala', 'Bathinda', 'Mohali'],
+    'Rajasthan'        => ['Jaipur', 'Jodhpur', 'Udaipur', 'Kota', 'Ajmer', 'Bikaner', 'Alwar', 'Bhilwara'],
+    'Sikkim'           => ['Gangtok', 'Namchi', 'Gyalshing'],
+    'Tamil Nadu'       => ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tirunelveli', 'Erode'],
+    'Telangana'        => ['Hyderabad', 'Warangal', 'Nizamabad', 'Karimnagar', 'Khammam', 'Secunderabad'],
+    'Tripura'          => ['Agartala', 'Dharmanagar', 'Udaipur'],
+    'Uttar Pradesh'    => ['Lucknow', 'Kanpur', 'Noida', 'Ghaziabad', 'Agra', 'Varanasi', 'Meerut', 'Prayagraj', 'Moradabad', 'Gorakhpur'],
+    'Uttarakhand'      => ['Dehradun', 'Haridwar', 'Rishikesh', 'Haldwani', 'Roorkee'],
+    'West Bengal'      => ['Kolkata', 'Howrah', 'Siliguri', 'Durgapur', 'Asansol', 'Darjeeling'],
+    'Chandigarh'       => ['Chandigarh'],
+    'Jammu & Kashmir'  => ['Srinagar', 'Jammu', 'Anantnag', 'Baramulla'],
+    'Ladakh'           => ['Leh', 'Kargil'],
+    'Puducherry'       => ['Puducherry', 'Karaikal', 'Mahe'],
+    'Andaman & Nicobar'=> ['Port Blair', 'Havelock Island'],
+];

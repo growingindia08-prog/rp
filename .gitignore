@@ -1,0 +1,18 @@
+# RP Master CRM — kabhi commit na hon (secrets / runtime data)
+config.local.php
+storage/*.log
+storage/*.sqlite
+storage/*.sqlite3
+storage/config-backup-*.txt
+
+# Deploy zips (tools/build-deploy-zip.sh banata hai)
+*.zip
+
+# Node / tooling
+node_modules/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
+*~
