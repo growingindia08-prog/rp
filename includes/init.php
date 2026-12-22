@@ -167,8 +167,10 @@ if (is_post() && empty($GLOBALS['__db_error'])) {
             flash('error', 'User nahi mila ya khud par switch nahi ho sakta.');
             redirect_to(url('dashboard'));
         }
-        if (($target['status'] ?? 'Active') !== 'Active') {
-            flash('error', 'Ye user inactive hai — switch nahi ho sakta.');
+        // users.status sirf presence hai (Active/Offline) — offline user par bhi switch hoga.
+        // Sirf asal disabled/banned accounts block hain (agar kabhi set hon to).
+        if (in_array((string)($target['status'] ?? ''), ['Inactive', 'Disabled', 'Banned'], true)) {
+            flash('error', 'Ye user disabled hai — switch nahi ho sakta.');
             redirect_to(url('dashboard'));
         }
         audit_log('profile_switch_start', 'admin=' . $adminId . ' target=' . (int)$target['id'] . ' (' . $target['username'] . ')');

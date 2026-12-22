@@ -9,7 +9,9 @@ $me = current_user();
 $q = trim((string)q('q', ''));
 $dept = trim((string)q('dept', ''));
 
-$where = ["u.status = 'Active'"];
+// users.status sirf presence (Active/Offline) hai — directory me sab users dikhenge,
+// online/offline badge alag se last_seen se aata hai. Filter sirf role-scope ka hai.
+$where = ["1=1"];
 $args  = [];
 if ($q !== '') {
     $where[] = "(u.username LIKE ? OR u.userid LIKE ? OR u.mobile LIKE ? OR u.email LIKE ?)";
@@ -42,7 +44,15 @@ try {
 
 $depts = [];
 try {
-    foreach (db()->query("SELECT DISTINCT department FROM users WHERE department <> '' ORDER BY department")->fetchAll() as $r) $depts[] = $r['department'];
+    // Department list bhi role-scope me hi (Member ko poore office ke dept na dikhein)
+    $dw = ["1=1"]; $da = [];
+    if (function_exists('rp_view_scope_sql')) {
+        [$dsSql, $dsArgs] = rp_view_scope_sql('id', 'users.view');
+        if ($dsArgs) { $dw[] = $dsSql; $da = $dsArgs; }
+    }
+    $stD = db()->prepare("SELECT DISTINCT department FROM users WHERE " . implode(' AND ', $dw) . " AND department <> '' ORDER BY department");
+    $stD->execute($da);
+    foreach ($stD->fetchAll() as $r) $depts[] = $r['department'];
 } catch (Throwable $e) {}
 
 $onlineIds = function_exists('active_user_ids') ? active_user_ids(5) : [];
@@ -110,6 +120,14 @@ require __DIR__ . '/../partials/header.php';
         <span class="dr-label"><?= icon('users', 12) ?> Team</span>
         <span class="dr-value"><?= e($p['team_name']) ?><?= $p['leader_name'] ? ' · TL ' . e($p['leader_name']) : '' ?></span>
       </div>
+      <?php endif; ?>
+      <?php if (function_exists('rp_is_super_admin') && rp_is_super_admin() && (int)$p['id'] !== (int)$me['id'] && empty($_SESSION['__imp_admin'])): ?>
+      <form method="post" action="<?= e(base_url()) ?>/index.php" data-confirm="Aap <?= e($p['username']) ?> ke roop me login honge (bina password). Wapas aane ke liye upar banner se 'Back to Admin' dabayein. Continue?" class="mt-3" style="padding-top:10px;border-top:1px solid var(--border)">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="switch_user">
+        <input type="hidden" name="user_id" value="<?= (int)$p['id'] ?>">
+        <button class="btn btn-ghost btn-sm" type="submit" style="width:100%" title="Admin view: bina credential is user ke roop me kholein"><?= icon('refresh', 14) ?> Switch to this user</button>
+      </form>
       <?php endif; ?>
     </div>
   </div>
