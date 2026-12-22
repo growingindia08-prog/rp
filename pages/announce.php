@@ -30,8 +30,14 @@ if (is_post() && post_str('action') === 'add_announcement') {
 }
 
 if (is_post() && post_str('action') === 'delete_announcement') {
-    if (!$canPost) deny_access('Permission nahi hai.');
     $id = post_int('id');
+    $st = db()->prepare("SELECT created_by FROM announcements WHERE id = ? LIMIT 1");
+    $st->execute([$id]);
+    $annRow = $st->fetch();
+    // Sirf announcement banane wala ya asli Admin delete kar sakta hai
+    if (!$annRow || ((int)$annRow['created_by'] !== (int)$me['id'] && !rp_is_super_admin())) {
+        deny_access('Ye announcement sirf banane wala ya Admin delete kar sakta hai.');
+    }
     db()->prepare("DELETE FROM announcements WHERE id = ?")->execute([$id]);
     audit_log('announcement_deleted', 'id=' . $id);
     flash('success', 'Announcement delete ho gaya.');
@@ -96,7 +102,7 @@ require __DIR__ . '/../partials/header.php';
           · <?= $a['audience'] === 'team' ? 'Team: ' . e($a['team_name'] ?: '—') : 'Poora office' ?>
         </div>
       </div>
-      <?php if ($canPost): ?>
+      <?php if ((int)$a['created_by'] === (int)$me['id'] || rp_is_super_admin()): ?>
       <form method="post" data-confirm="Announcement delete karein?" data-no-spinner>
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="delete_announcement">

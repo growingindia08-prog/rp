@@ -58,7 +58,6 @@ if (setting('rp_announce_enabled', '1') === '1')   $teamNav[] = ['announce', 'An
 if ($teamNav) $nav['Team'] = $teamNav;
 
 $manage = [];
-if (rp_role_has_admin_power())             $manage[] = ['teams', 'Teams', 'grid', null];
 if (can('users.view') || can('users.manage')) $manage[] = ['users', 'Users', 'users', null];
 if (can('history.view'))                   $manage[] = ['history', 'Edit History', 'history', null];
 if (can('settings.manage'))                $manage[] = ['settings', 'Settings', 'settings', null];

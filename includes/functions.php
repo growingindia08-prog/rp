@@ -732,8 +732,8 @@ function can_add_attendance_for(int $userId): bool
 {
     $me = current_user();
     if (!$me) return false;
-    // Admin kisi ke bhi liye; doosre ke liye sirf agar permission mili ho
-    if (is_admin()) return true;
+    // Doosre ke liye sirf attendance.edit_others permission (Admin role ko
+    // user_can hamesha true deta hai — Manager/Tech ko matrix se milega)
     if ((int)$me['id'] !== $userId) return can('attendance.edit_others');
     if (!can('attendance.mark_self')) return false;
     // Per-user override > global setting

@@ -14,7 +14,7 @@ if (!can('calls.manage') && !can('calls.view_all')) {
 
 $seeAll   = can('calls.view_all') || (function_exists('rp_can_view_team_scope') && rp_can_view_team_scope());
 $canEntry = can('calls.manage');
-$canDelete= can('calls.delete') || is_admin();
+$canDelete= can('calls.delete');   // Admin role ko hamesha true; Manager/Tech ko matrix se
 $entryOthers = $seeAll && report_entry_others();
 
 $tab = strtolower(trim((string)($_GET['tab'] ?? 'status')));
@@ -60,7 +60,7 @@ if (is_post()) {
     if ($action === 'save_daily_report') {
         if (!$canEntry) deny_access('Report entry ki permission aapke paas nahi hai.');
         $uid = post_int('user_id') ?: (int)$me['id'];
-        if ($uid !== (int)$me['id'] && !$entryOthers) {
+        if ($uid !== (int)$me['id'] && (!$entryOthers || ($reportScopeIds && !in_array($uid, $reportScopeIds, true)))) {
             deny_access('Doosre user ki report bharne ki permission nahi hai.');
         }
         $date = safe_date(post_str('report_date')) ?: today();
@@ -87,7 +87,7 @@ if (is_post()) {
             flash('error', 'Report nahi mili.');
             redirect('reports', ['tab' => 'status']);
         }
-        if (!is_admin() && (int)$row['user_id'] !== (int)$me['id']) {
+        if (!$canDelete && (int)$row['user_id'] !== (int)$me['id']) {
             deny_access('Ye report delete karne ki permission nahi hai.');
         }
         rb_push('daily_report', (int)$row['id'], 'Daily report · ' . (string)$row['report_date'],
@@ -102,7 +102,7 @@ if (is_post()) {
     if ($action === 'save_status_report') {
         if (!$canEntry) deny_access('Report entry ki permission aapke paas nahi hai.');
         $uid  = post_int('user_id') ?: (int)$me['id'];
-        if ($uid !== (int)$me['id'] && !$entryOthers) {
+        if ($uid !== (int)$me['id'] && (!$entryOthers || ($reportScopeIds && !in_array($uid, $reportScopeIds, true)))) {
             deny_access('Doosre user ki report bharne ki permission nahi hai.');
         }
         $date = safe_date(post_str('report_date')) ?: today();
@@ -129,7 +129,7 @@ if (is_post()) {
             flash('error', 'Report row nahi mili.');
             redirect('reports', ['tab' => 'status']);
         }
-        if (!is_admin() && (int)$row['user_id'] !== (int)$me['id']) {
+        if (!$canDelete && (int)$row['user_id'] !== (int)$me['id']) {
             deny_access('Ye report row delete karne ki permission nahi hai.');
         }
         rb_push('status_report', (int)$row['id'], 'Status report · ' . $row['status'] . ' · ' . $row['report_date'],
@@ -142,8 +142,10 @@ if (is_post()) {
 
     /* -- EOD report (v2.0 se chal raha hai) -- */
     if ($action === 'save_eod') {
-        $uid = $seeAll && post_int('user_id') ? post_int('user_id') : (int)$me['id'];
-        if ($uid !== (int)$me['id'] && !$seeAll) deny_access('Doosre ki report nahi bhar sakte.');
+        $uid = post_int('user_id') ?: (int)$me['id'];
+        if ($uid !== (int)$me['id'] && (!$entryOthers || ($reportScopeIds && !in_array($uid, $reportScopeIds, true)))) {
+            deny_access('Doosre ki report nahi bhar sakte.');
+        }
         eod_save($uid, [
             'clients_new' => post_int('clients_new'),
             'clients_updated' => post_int('clients_updated'),
@@ -425,14 +427,14 @@ require __DIR__ . '/../partials/header.php';
         </div>
         <div class="row" style="gap:8px">
           <button class="btn btn-primary" type="submit" style="flex:1"><?= icon('check', 16) ?> <?= $dayReport ? 'Update Report' : 'Save Report' ?></button>
-          <?php if ($dayReport && (is_admin() || (int)$dayReport['user_id'] === (int)$me['id'])): ?>
+          <?php if ($dayReport && ($canDelete || (int)$dayReport['user_id'] === (int)$me['id'])): ?>
             <button class="btn btn-ghost" type="button" style="color:var(--red)"
               onclick="document.getElementById('delReportForm').submit()"><?= icon('trash', 15) ?> Delete</button>
           <?php endif; ?>
         </div>
         <span class="hint" style="text-align:center">Ek din ki ek hi report hoti hai — dobara save karne par update ho jati hai.</span>
       </form>
-      <?php if ($dayReport && (is_admin() || (int)$dayReport['user_id'] === (int)$me['id'])): ?>
+      <?php if ($dayReport && ($canDelete || (int)$dayReport['user_id'] === (int)$me['id'])): ?>
         <form method="post" id="delReportForm" class="hidden" data-confirm="Report delete karein? Recycle Bin me chali jayegi.">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="delete_daily_report">

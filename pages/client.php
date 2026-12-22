@@ -176,6 +176,29 @@ if (is_post() && post_str('action') === 'relock_status') {
 }
 
 /* ---------- Delete client ---------- */
+if (is_post() && post_str('action') === 'delete_remark') {
+    if (!$canEdit) {
+        flash('error', 'Remark delete karne ki permission sirf clients edit walo ko hai.');
+        redirect_to(url('client', ['id' => $id]));
+    }
+    $remarkId = post_int('remark_id');
+    $stmt = db()->prepare("SELECT * FROM client_remarks WHERE id = ? AND client_id = ? LIMIT 1");
+    $stmt->execute([$remarkId, $id]);
+    $rm2 = $stmt->fetch();
+    if (!$rm2) {
+        flash('error', 'Remark nahi mila.');
+        redirect_to(url('client', ['id' => $id]));
+    }
+    if (remark_is_final($rm2) && !$adminOverride) {
+        flash('error', 'Ye final remark lock hai — delete nahi ho sakta.');
+        redirect_to(url('client', ['id' => $id]));
+    }
+    db()->prepare("DELETE FROM client_remarks WHERE id = ?")->execute([$remarkId]);
+    audit_log('remark_deleted', 'client=' . $id . ' remark=' . $remarkId);
+    flash('success', 'Remark delete ho gaya.');
+    redirect_to(url('client', ['id' => $id]));
+}
+
 if (is_post() && post_str('action') === 'delete_client' && can('clients.delete')) {
     $cRow = find_client($id);
     if ($cRow) {
@@ -201,6 +224,8 @@ if (is_post() && post_str('action') === 'delete_client' && can('clients.delete')
             db()->prepare("UPDATE collections SET client_id = NULL WHERE client_id = ?")->execute([$id]);
         }
         db()->prepare("DELETE FROM clients WHERE id = ?")->execute([$id]);
+        // Registry saaf karo (restore par features.php wapas sync karega)
+        try { db()->prepare("DELETE FROM mobile_registry WHERE client_id = ?")->execute([$id]); } catch (Throwable $e) {}
         audit_log('client_deleted', 'id=' . $id . ' cascade=' . ($cascade ? '1' : '0'));
         flash('success', 'Client delete ho gaya — Recycle Bin me hai (Admin wapas la sakta hai).');
     }
@@ -380,6 +405,9 @@ require __DIR__ . '/../partials/header.php';
           <div class="info-item">
             <div class="ii-label"><?= icon('phone', 12) ?> Mobile No.</div>
             <div class="ii-value"><a href="tel:<?= e($client['mobile']) ?>"><?= e($client['mobile']) ?></a></div>
+            <?php foreach ((function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($client) : []) as $altNo): ?>
+              <div class="ii-value" style="margin-top:4px"><a href="tel:<?= e($altNo) ?>"><?= e($altNo) ?></a> <span class="badge blue" title="Extra number">extra</span></div>
+            <?php endforeach; ?>
           </div>
           <div class="info-item">
             <div class="ii-label"><?= icon('mail', 12) ?> Email</div>
@@ -471,6 +499,12 @@ require __DIR__ . '/../partials/header.php';
                                     'time' => substr((string)$r['remark_time'], 0, 5),
                                 ], JSON_UNESCAPED_UNICODE)) ?>'
                                 title="Is status/remark ko edit karein"><?= icon('edit', 12) ?> Edit</button>
+                        <form method="post" data-confirm="Ye remark delete kar dein? Follow-up bhi iske saath hat jayega." style="display:inline">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="action" value="delete_remark">
+                          <input type="hidden" name="remark_id" value="<?= (int)$r['id'] ?>">
+                          <button class="btn btn-ghost btn-xs" type="submit" style="color:var(--red)" title="Remark delete karein"><?= icon('trash', 12) ?> Delete</button>
+                        </form>
                       <?php endif; ?>
                     </span>
                   </div>

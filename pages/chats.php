@@ -91,7 +91,23 @@ $stmt = db()->prepare("SELECT u.*,
         (SELECT COUNT(*) FROM chats c WHERE c.sender_id = u.id AND c.receiver_id = ? AND c.is_read = 0 AND COALESCE(c.group_id,0) = 0) AS unread
     FROM users u WHERE u.id <> ?
     ORDER BY (last_at IS NULL) ASC, last_at DESC, u.username ASC");
-$stmt->execute([(int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id']]);
+$convArgs = [(int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id']];
+// PDF v2.4: TL ki conversation list me sirf team (direct URL se bhi guard neeche hai)
+$tlConvIds = [];
+if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
+    $tlConvIds = rp_view_scope_ids('users.view', $me);
+}
+if ($tlConvIds) {
+    $stmt = db()->prepare("SELECT u.*,
+        (SELECT c.message FROM chats c WHERE ((c.sender_id = u.id AND c.receiver_id = ?) OR (c.sender_id = ? AND c.receiver_id = u.id)) AND COALESCE(c.group_id,0) = 0 ORDER BY c.id DESC LIMIT 1) AS last_message,
+        (SELECT c.created_at FROM chats c WHERE ((c.sender_id = u.id AND c.receiver_id = ?) OR (c.sender_id = ? AND c.receiver_id = u.id)) AND COALESCE(c.group_id,0) = 0 ORDER BY c.id DESC LIMIT 1) AS last_at,
+        (SELECT COUNT(*) FROM chats c WHERE c.sender_id = u.id AND c.receiver_id = ? AND c.is_read = 0 AND COALESCE(c.group_id,0) = 0) AS unread
+        FROM users u WHERE u.id <> ? AND u.id IN (" . implode(',', array_fill(0, count($tlConvIds), '?')) . ")
+        ORDER BY (last_at IS NULL) ASC, last_at DESC, u.username ASC");
+    $stmt->execute(array_merge($convArgs, [(int)$me['id']], $tlConvIds));
+} else {
+    $stmt->execute(array_merge($convArgs, [(int)$me['id']]));
+}
 $conversationUsers = $stmt->fetchAll();
 
 $groups = $groupsOn ? chat_groups_of((int)$me['id'], $canGroups) : [];
@@ -110,6 +126,9 @@ if (!$groupView && !$peerId && $conversationUsers) {
     $peerId = (int)$conversationUsers[0]['id'];
 }
 $peer = (!$groupView && $peerId) ? find_user($peerId) : null;
+if ($peer && ($me['role'] ?? '') === 'Team Leader' && $tlConvIds && !in_array((int)$peer['id'], $tlConvIds, true)) {
+    $peer = null; $peerId = 0;   // TL sirf team se chat karega (PDF scope)
+}
 if (!$groupView && $peerId && (!$peer || $peerId === (int)$me['id'])) {
     $peerId = 0;
     $peer = null;

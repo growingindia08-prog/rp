@@ -2,7 +2,7 @@
 if (!defined('CRM_APP')) { exit; }
 $me = current_user();
 $isAdminUser = is_admin();
-$canViewAll = $isAdminUser || (function_exists('rp_can_view_team_scope') && rp_can_view_team_scope()) || can('collections.view_all');
+$canViewAll = can('collections.view_all') || (($me['role'] ?? '') === 'Team Leader');   // TL team picker dekhega (data scoped rahega)
 $collScopeIds = function_exists('rp_scope_user_ids') ? rp_scope_user_ids() : [];
 $scopeWhere = '';
 $scopeArgs = [];
@@ -10,7 +10,7 @@ $canManage = can('collections.edit');       // edit / delete
 $canAdd = can('collections.create');
 $canForOthers = can('collections.for_others');   // brought by = kisi aur ke naam par entry
 $canExport = can('clients.export');
-$canAssignOthers = $isAdminUser || coll_assign_others();
+$canAssignOthers = $canForOthers;   // user-picker sirf collections.for_others walo ko
 
 /* =========================================================
    Client resolve — collection ka client CRM me hona chahiye
@@ -440,7 +440,7 @@ require __DIR__ . '/../partials/header.php';
     <p class="sub"><?= e(date('F Y')) ?> · <?= count($collections) ?> entries <?= $canViewAll ? ($viewUser ? 'for ' . e($viewUserData['username'] ?? '') : 'across the team') : 'of your collections' ?></p>
   </div>
   <div class="page-actions">
-    <a class="btn btn-ghost" href="<?= e(url('collections', array_filter(['user' => $viewUser ?: null, 'assigned' => $viewOwner ?: null, 'from' => $from, 'to' => $to, 'q' => $search ?: null, 'export' => 'csv']))) ?>"><?= icon('download', 15) ?> Export CSV</a>
+    <?php if ($canExport): ?><a class="btn btn-ghost" href="<?= e(url('collections', array_filter(['user' => $viewUser ?: null, 'assigned' => $viewOwner ?: null, 'from' => $from, 'to' => $to, 'q' => $search ?: null, 'export' => 'csv']))) ?>"><?= icon('download', 15) ?> Export CSV</a><?php endif; ?>
     <?php if ($canAdd): ?>
       <button class="btn btn-primary" type="button" data-modal-open="addCollectionModal"><?= icon('plus', 16) ?> Add Collection</button>
     <?php endif; ?>

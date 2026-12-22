@@ -72,7 +72,7 @@ if (is_post()) {
 
     /* ---------- Access & Roles (Admin only) ---------- */
     if ($action === 'save_perm_matrix') {
-        if (!is_admin()) {
+        if (!rp_is_super_admin()) {
             flash('error', 'Access Control sirf Admin badal sakta hai.');
             redirect('settings', ['tab' => 'access']);
         }
@@ -94,7 +94,7 @@ if (is_post()) {
     }
 
     if ($action === 'perm_reset') {
-        if (!is_admin()) { redirect('settings', ['tab' => 'access']); }
+        if (!rp_is_super_admin()) { redirect('settings', ['tab' => 'access']); }
         $matrix = perm_default_matrix();
         perm_save_matrix($matrix);
         audit_log('settings_access_reset');
@@ -164,7 +164,7 @@ if (is_post()) {
     /* ---------- Roles & Teams (v2.3) ---------- */
     if ($action === 'save_role_rules') {
         // v2.3: Admin + admin-power roles (Manager/Tech/HR) — Settings me Manager access ON ho to
-        if (!is_admin() || setting('rp_manager_can_settings', '1') !== '1') {
+        if (!rp_is_super_admin() && !(($me['role'] ?? '') === 'Manager' && setting('rp_manager_can_settings', '1') === '1')) {
             flash('error', 'Role power sirf Admin (ya allowed Manager) badal sakta hai — Settings → Roles & Teams me Manager access ON karein.');
             redirect('settings', ['tab' => 'roles']);
         }
@@ -291,7 +291,7 @@ if (is_post()) {
 
     /* ---------- Recycle Bin ---------- */
     if ($action === 'save_recycle_rules') {
-        if (!is_admin()) deny_access('Ye setting sirf Admin badal sakta hai.');
+        if (!rp_is_super_admin()) deny_access('Ye setting sirf Admin badal sakta hai.');
         set_setting('rp_rb_enabled', post_str('rp_rb_enabled') === '1' ? '1' : '0');
         set_setting('rp_rb_client_cascade', post_str('rp_rb_client_cascade') === '1' ? '1' : '0');
         set_setting('rp_rb_retention_days', (string)max(0, min(3650, post_int('rp_rb_retention_days'))));
@@ -301,7 +301,7 @@ if (is_post()) {
     }
 
     if ($action === 'rb_restore') {
-        if (!is_admin()) deny_access('Recycle Bin se sirf Admin restore kar sakta hai.');
+        if (!rp_is_super_admin()) deny_access('Recycle Bin se sirf Admin restore kar sakta hai.');
         $rbId = post_int('id');
         [$ok, $msg] = rb_restore($rbId, (int)$me['id']);
         flash($ok ? 'success' : 'error', $msg);
@@ -309,7 +309,7 @@ if (is_post()) {
     }
 
     if ($action === 'rb_purge_one') {
-        if (!is_admin()) deny_access('Recycle Bin sirf Admin manage karta hai.');
+        if (!rp_is_super_admin()) deny_access('Recycle Bin sirf Admin manage karta hai.');
         $rbId = post_int('id');
         db()->prepare("DELETE FROM recycle_bin WHERE id = ?")->execute([$rbId]);
         audit_log('recycle_purged_one', 'id=' . $rbId);
@@ -318,7 +318,7 @@ if (is_post()) {
     }
 
     if ($action === 'rb_empty') {
-        if (!is_admin()) deny_access('Recycle Bin sirf Admin manage karta hai.');
+        if (!rp_is_super_admin()) deny_access('Recycle Bin sirf Admin manage karta hai.');
         $n = (int)db()->query("SELECT COUNT(*) FROM recycle_bin WHERE restored_at IS NULL")->fetchColumn();
         db()->exec("DELETE FROM recycle_bin");
         audit_log('recycle_emptied', 'count=' . $n);
@@ -342,7 +342,7 @@ if (is_post()) {
 
     /* ---------- Collections (client link + edit rules) ---------- */
     if ($action === 'save_collection_rules') {
-        if (!can('settings.statuses') && !is_admin()) {
+        if (!can('settings.statuses')) {
             flash('error', 'Ye setting badalne ki permission aapke paas nahi hai.');
             redirect('settings', ['tab' => 'collections']);
         }
@@ -586,10 +586,12 @@ require __DIR__ . '/../partials/header.php';
     </a>
 
     <div class="snav-group">System</div>
+    <?php if (rp_is_super_admin()): ?>
     <a class="snav" data-tab="recycle" href="#recycle">
       <span class="snav-ico"><?= icon('trash', 15) ?></span>
       <span class="snav-txt"><span>Recycle Bin</span><span class="snav-sub">Delete hua data wapas</span></span>
     </a>
+    <?php endif; ?>
     <a class="snav" data-tab="privacy" href="#privacy">
       <span class="snav-ico"><?= icon('lock', 15) ?></span>
       <span class="snav-txt"><span>Privacy &amp; Network</span><span class="snav-sub">Links, Wi-Fi lock</span></span>
@@ -923,7 +925,7 @@ require __DIR__ . '/../partials/header.php';
       </div>
 
       <div class="sp-stack">
-        <?php if (!is_admin()): ?>
+        <?php if (!rp_is_super_admin()): ?>
           <div class="notice notice-warn"><?= icon('lock', 15) ?><span>Access rules sirf Admin badal sakta hai — aap sirf dekh sakte hain.</span></div>
         <?php endif; ?>
 
@@ -969,7 +971,7 @@ require __DIR__ . '/../partials/header.php';
                       <label class="switch">
                         <input type="hidden" name="perm[<?= e($pKey) ?>][<?= e($roleName) ?>]" value="0">
                         <input type="checkbox" name="perm[<?= e($pKey) ?>][<?= e($roleName) ?>]" value="1"
-                          <?= !empty($permMatrix[$pKey][$roleName]) ? 'checked' : '' ?> <?= is_admin() ? '' : 'disabled' ?>
+                          <?= !empty($permMatrix[$pKey][$roleName]) ? 'checked' : '' ?> <?= rp_is_super_admin() ? '' : 'disabled' ?>
                           aria-label="<?= e($p['label']) ?> — <?= e($roleName) ?>">
                         <span class="switch-ui"></span>
                       </label>
@@ -984,7 +986,7 @@ require __DIR__ . '/../partials/header.php';
           <div class="card-foot" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <button class="btn btn-ghost" type="submit" formnovalidate
               onclick="this.form.action.value='perm_reset';this.form.submit();return false;"><?= icon('refresh', 15) ?> Default par reset</button>
-            <button class="btn btn-primary" type="submit" <?= is_admin() ? '' : 'disabled' ?>><?= icon('check', 16) ?> Save Access</button>
+            <button class="btn btn-primary" type="submit" <?= rp_is_super_admin() ? '' : 'disabled' ?>><?= icon('check', 16) ?> Save Access</button>
           </div>
         </form>
 
@@ -1580,6 +1582,7 @@ require __DIR__ . '/../partials/header.php';
         <p>Delete hua data yahan aata hai — sirf Admin dekh / restore kar sakta hai.</p>
       </div>
 
+      <?php if (rp_is_super_admin()): ?>
       <?php
       if (!isset($rbRows)) {
           rb_purge_old();
@@ -1699,7 +1702,10 @@ require __DIR__ . '/../partials/header.php';
           <div class="card-foot"><span class="text-xs text-muted"><?= rp_rb_retention_days() ?> din se purani entries auto-delete ho jati hain.</span></div>
         <?php endif; ?>
       </div>
-    </section>
+          <?php else: ?>
+        <div class="notice notice-warn"><?= icon('lock', 15) ?><span>Recycle Bin sirf <b>Admin</b> dekh sakta hai — delete hua data yahan se wapas aata hai.</span></div>
+      <?php endif; ?>
+</section>
 
     <!-- ================= PRIVACY ================= -->
     <section class="sp" data-tab="privacy">

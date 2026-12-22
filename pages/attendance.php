@@ -14,6 +14,8 @@ $eodNeeded = false;
 sync_auto_leave();
 
 $isAdminUser = is_admin();
+$canAttEdit  = can('attendance.edit_others');   // manual entry + edit button/modal
+$canAttPerm  = can('attendance.permissions');   // timing permission section
 $canViewAll  = can('attendance.view_all') || (function_exists('rp_can_view_team_scope') && rp_can_view_team_scope());   // v2.3: TL + admin-power
 $canManage   = $canViewAll;
 
@@ -431,7 +433,7 @@ if ($viewId) {
     $cutToday = att_effective($viewId, today());
     $eodToday = eod_report_today($viewId);
     $eodNeeded = eod_gate_enabled() && $viewId === (int)$me['id'] && !$eodToday;
-    $perms    = $isAdminUser ? att_permissions_for($viewId) : [];
+    $perms    = $canAttPerm ? att_permissions_for($viewId) : [];
 
     $clientsCount = user_clients_count($viewId);
     $totalColl = collection_total($viewId);
@@ -444,7 +446,7 @@ if ($viewId) {
 
     <div class="page-head">
       <div>
-        <a class="link-more text-muted" href="<?= e($isAdminUser ? url('attendance') : url('dashboard')) ?>"><?= icon('arrow-left', 14) ?> <?= $isAdminUser ? 'Attendance overview' : 'Dashboard' ?></a>
+        <a class="link-more text-muted" href="<?= e($canViewAll ? url('attendance') : url('dashboard')) ?>"><?= icon('arrow-left', 14) ?> <?= $canViewAll ? 'Attendance overview' : 'Dashboard' ?></a>
         <h1 style="margin-top:6px"><?= e($profile['username']) ?> · Attendance</h1>
         <p class="sub">Ek date me ek entry · IN 10:00 AM tak green · OUT 6:30 PM ke baad green</p>
       </div>
@@ -453,7 +455,7 @@ if ($viewId) {
         <?php if ((int)$me['id'] !== $viewId): ?>
           <a class="btn btn-soft" href="<?= e(url('chats', ['user' => $viewId])) ?>"><?= icon('chat', 15) ?> Chat</a>
         <?php endif; ?>
-        <?php if ($isAdminUser): ?>
+        <?php if ($canAttEdit): ?>
           <button class="btn btn-primary" type="button" data-modal-open="attAdminModal"><?= icon('plus', 15) ?> Manual entry</button>
         <?php endif; ?>
       </div>
@@ -589,7 +591,7 @@ if ($viewId) {
                   <?php endif; ?>
                   </span>
                 </div>
-                <?php if ($isAdminUser): ?>
+                <?php if ($canAttEdit): ?>
                   <div class="att-hint">
                     <?= icon('edit', 13) ?>
                     <span>Kuch galat hai? Table me <b>Edit</b> se time / status badal sakte hain.</span>
@@ -617,7 +619,7 @@ if ($viewId) {
           <div class="card-head">
             <div>
               <div class="card-title"><?= icon('calendar', 17) ?> Attendance Log</div>
-              <div class="card-sub"><?= count($rows) ?> recent entries · latest first<?= $isAdminUser ? ' · Edit sirf Admin' : '' ?></div>
+              <div class="card-sub"><?= count($rows) ?> recent entries · latest first<?= $canAttEdit ? ' · Edit permission hai' : '' ?></div>
             </div>
             <div class="card-actions"><span class="badge indigo"><?= e(date('F Y')) ?></span></div>
           </div>
@@ -626,7 +628,7 @@ if ($viewId) {
               <thead>
                 <tr>
                   <th>Date</th><th>Day</th><th>IN</th><th>OUT</th><th>Hours</th><th>Status</th><th>Note</th>
-                  <?php if ($isAdminUser): ?><th style="text-align:right">Edit</th><?php endif; ?>
+                  <?php if ($canAttEdit): ?><th style="text-align:right">Edit</th><?php endif; ?>
                 </tr>
               </thead>
               <tbody>
@@ -646,7 +648,7 @@ if ($viewId) {
                   <td><span class="badge <?= $r['status'] === 'Present' ? 'green' : ($r['status'] === 'Absent' ? 'red' : 'amber') ?>"><?= e($r['status']) ?></span>
                     <?php if ((string)($r['leave_reason'] ?? '') !== ''): ?><div class="text-xs text-muted"><?= e(mb_strimwidth((string)$r['leave_reason'], 0, 40, '…')) ?></div><?php endif; ?></td>
                   <td class="text-xs" style="max-width:200px"><?= e($r['note'] ?: '—') ?><?php if (!empty($r['perm_note'])): ?><div class="text-muted" style="font-size:10.5px"><?= icon('shield', 10) ?> <?= e($r['perm_note']) ?></div><?php endif; ?></td>
-                  <?php if ($isAdminUser): ?>
+                  <?php if ($canAttEdit): ?>
                     <td style="text-align:right">
                       <button class="btn btn-soft btn-sm" type="button"
                         data-att-edit
@@ -662,7 +664,7 @@ if ($viewId) {
                   <?php endif; ?>
                 </tr>
               <?php endforeach; ?>
-              <?php if (!$rows): ?><tr><td colspan="<?= $isAdminUser ? 8 : 7 ?>"><div class="empty-state" style="padding:26px"><h4>Koi record nahi</h4><p>Pehli attendance mark karein.</p></div></td></tr><?php endif; ?>
+              <?php if (!$rows): ?><tr><td colspan="<?= $canAttEdit ? 8 : 7 ?>"><div class="empty-state" style="padding:26px"><h4>Koi record nahi</h4><p>Pehli attendance mark karein.</p></div></td></tr><?php endif; ?>
               </tbody>
             </table>
           </div>
@@ -698,7 +700,7 @@ if ($viewId) {
         </div>
 
         <!-- ================= Timing & Permission ================= -->
-        <?php if ($isAdminUser): ?>
+        <?php if ($canAttPerm): ?>
         <div class="card" id="permission">
           <div class="card-head">
             <div>
@@ -831,7 +833,7 @@ if ($viewId) {
       </div>
     </div>
 
-    <?php if ($isAdminUser): ?>
+    <?php if ($canAttEdit): ?>
     <!-- ================= Admin edit / manual entry modal ================= -->
     <div class="modal-backdrop" id="attEditModal">
       <div class="modal">

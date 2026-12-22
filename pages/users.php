@@ -1,7 +1,7 @@
 <?php
 if (!defined('CRM_APP')) { exit; }
 $me = current_user();
-$admin = is_admin();
+$admin = can('users.manage');   // buttons/handler ek hi permission par (Manager ko dead buttons nahi)
 
 /* v2.3 — Team Leader dropdown (add + edit dono modal use karte hain,
    isliye definition page ke top par hi chahiye) */
@@ -36,8 +36,8 @@ if (!$admin && !$canViewTeam) {
    Per-user access overrides (sirf Admin)
    ========================================================= */
 if (is_post() && post_str('action') === 'save_user_perms') {
-    if (!is_admin()) {
-        deny_access('Access sirf Admin badal sakta hai.');
+    if (!can('users.manage')) {
+        deny_access('User access badalne ki permission aapke paas nahi hai.');
     }
     $uid = post_int('user_id');
     $target = find_user($uid);

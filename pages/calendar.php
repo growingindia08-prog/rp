@@ -178,7 +178,9 @@ require __DIR__ . '/../partials/header.php';
       <a href="<?= e(url('calendar', ['date' => $today])) ?>" class="<?= date('Y-m', $monthTs) === date('Y-m') ? 'active' : '' ?>">Today</a>
       <a href="<?= e(url('calendar', ['month' => $nextMonth, 'date' => date('Y-m-d', strtotime($monthStart . ' +1 month'))])) ?>"><?= icon('chevron-right', 13) ?></a>
     </div>
+    <?php if (setting('rp_cal_any_user_add', '1') === '1' || can_edit_records()): ?>
     <button class="btn btn-primary" type="button" data-modal-open="eventModal"><?= icon('plus', 16) ?> Add Event</button>
+    <?php endif; ?>
   </div>
 </div>
 

@@ -6,8 +6,8 @@ $canCreate = can('clients.create');
 $canDelete = can('clients.delete');
 $canExport = can('clients.export');
 $isAdminUser = is_admin();
-// Admin hamesha; Editor tabhi jab team-wide clients allowed hon
-$canAssignOthers = $isAdminUser || ($canEdit && can_view_all_clients());
+// Reassign sirf clients.assign permission se (Admin role ko hamesha true)
+$canAssignOthers = can('clients.assign');
 
 /* =========================================================
    Actions
@@ -66,6 +66,18 @@ if (is_post()) {
             $lockErr = rp_mobile_lock_error($data['mobile']);
             if ($lockErr !== '') $errors[] = $lockErr;
         }
+        // Extra mobile numbers (optional, ek client ke kai numbers)
+        $altNorm = function_exists('rp_normalize_alt_mobiles')
+            ? rp_normalize_alt_mobiles((array)($_POST['alt_mobile'] ?? []), $data['mobile'])
+            : ['clean' => [], 'invalid' => []];
+        $data['alt_mobiles'] = $altNorm['clean'];
+        if ($altNorm['invalid']) {
+            $errors[] = 'Ye extra number(s) sahi nahi hain (10 digit, 6-9 se shuru hona chahiye): ' . implode(', ', $altNorm['invalid']) . '.';
+        }
+        if (!$errors && function_exists('rp_alt_mobile_error')) {
+            $lockErr = rp_alt_mobile_error($data['alt_mobiles']);
+            if ($lockErr !== '') $errors[] = $lockErr;
+        }
         // purana naam+mobile duplicate guard (agar lock off ho)
         if (!$errors) {
             $dupeErr = client_duplicate_error($data['client_name'], $data['mobile']);
@@ -76,17 +88,30 @@ if (is_post()) {
             back_with_error('clients', implode(' ', $errors), ['add' => 1], $data);
         }
 
-        $stmt = db()->prepare("INSERT INTO clients (client_name, company_name, mobile, email, state, city, plan, assigned_user_id, portal_userid, portal_password, status, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
-        $stmt->execute([
-            $data['client_name'], $data['company_name'], $data['mobile'], $data['email'],
-            $data['state'], $data['city'], $data['plan'], $data['assigned'],
-            $data['portal_userid'], $data['portal_pass'], 'New', now(), now(),
-        ]);
+        $hasAltCol = in_array('alt_mobiles', db_table_columns('clients'), true);
+        if ($hasAltCol) {
+            $stmt = db()->prepare("INSERT INTO clients (client_name, company_name, mobile, alt_mobiles, email, state, city, plan, assigned_user_id, portal_userid, portal_password, status, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            $stmt->execute([
+                $data['client_name'], $data['company_name'], $data['mobile'], json_encode($data['alt_mobiles']),
+                $data['email'], $data['state'], $data['city'], $data['plan'], $data['assigned'],
+                $data['portal_userid'], $data['portal_pass'], 'New', now(), now(),
+            ]);
+        } else {
+            $stmt = db()->prepare("INSERT INTO clients (client_name, company_name, mobile, email, state, city, plan, assigned_user_id, portal_userid, portal_password, status, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            $stmt->execute([
+                $data['client_name'], $data['company_name'], $data['mobile'], $data['email'],
+                $data['state'], $data['city'], $data['plan'], $data['assigned'],
+                $data['portal_userid'], $data['portal_pass'], 'New', now(), now(),
+            ]);
+        }
         $clientId = (int)db()->lastInsertId();
 
-        // registry me lock kar do (poore CRM ke liye)
-        if (function_exists('rp_register_mobile')) {
+        // registry me lock kar do (primary + extras, poore CRM ke liye)
+        if (function_exists('rp_sync_client_mobiles')) {
+            rp_sync_client_mobiles($clientId, $data['mobile'], $data['alt_mobiles'], $data['assigned']);
+        } elseif (function_exists('rp_register_mobile')) {
             rp_register_mobile($data['mobile'], $clientId, $data['assigned']);
         }
 
@@ -165,6 +190,18 @@ if (is_post()) {
             $lockErr = rp_mobile_lock_error($data['mobile'], $id);
             if ($lockErr !== '') $errors[] = $lockErr;
         }
+        // Extra mobile numbers (edit: form se poori nayi list aati hai)
+        $altNormU = function_exists('rp_normalize_alt_mobiles')
+            ? rp_normalize_alt_mobiles((array)($_POST['alt_mobile'] ?? []), $data['mobile'])
+            : ['clean' => [], 'invalid' => []];
+        $data['alt_mobiles'] = $altNormU['clean'];
+        if ($altNormU['invalid']) {
+            $errors[] = 'Ye extra number(s) sahi nahi hain (10 digit, 6-9 se shuru hona chahiye): ' . implode(', ', $altNormU['invalid']) . '.';
+        }
+        if (!$errors && function_exists('rp_alt_mobile_error')) {
+            $lockErr = rp_alt_mobile_error($data['alt_mobiles'], $id);
+            if ($lockErr !== '') $errors[] = $lockErr;
+        }
         // DUPLICATE GUARD — same naam + same mobile (khud ko chhod kar)
         if (!$errors && ($data['mobile'] !== (string)$client['mobile'] || strcasecmp(trim($data['client_name']), trim((string)$client['client_name'])) !== 0)) {
             $dupeErr = client_duplicate_error($data['client_name'], $data['mobile'], $id);
@@ -200,19 +237,37 @@ if (is_post()) {
             ];
         }
 
-        // mobile badla to registry bhi update
-        if ($data['mobile'] !== (string)$client['mobile'] && function_exists('rp_register_mobile')) {
+        // Extra numbers ka history-diff
+        $oldAlts = function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($client) : [];
+        if ($oldAlts !== $data['alt_mobiles']) {
+            diff_field($histChanges, 'Extra Mobiles',
+                $oldAlts ? implode(', ', $oldAlts) : '—',
+                $data['alt_mobiles'] ? implode(', ', $data['alt_mobiles']) : '—');
+        }
+        // mobile/registry sync (primary + extras)
+        if (function_exists('rp_sync_client_mobiles')) {
+            rp_sync_client_mobiles($id, $data['mobile'], $data['alt_mobiles'], (int)$data['assigned']);
+        } elseif ($data['mobile'] !== (string)$client['mobile'] && function_exists('rp_register_mobile')) {
             try {
                 db()->prepare("DELETE FROM mobile_registry WHERE client_id = ?")->execute([$id]);
             } catch (Throwable $e) {}
             rp_register_mobile($data['mobile'], $id, (int)$data['assigned']);
         }
-        $stmt = db()->prepare("UPDATE clients SET client_name=?, company_name=?, mobile=?, email=?, state=?, city=?, plan=?, assigned_user_id=?, portal_userid=?, portal_password=?, updated_at=? WHERE id=?");
-        $stmt->execute([
-            $data['client_name'], $data['company_name'], $data['mobile'], $data['email'],
-            $data['state'], $data['city'], $data['plan'], $data['assigned'],
-            $data['portal_userid'], $data['portal_pass'], now(), $id,
-        ]);
+        if (in_array('alt_mobiles', db_table_columns('clients'), true)) {
+            $stmt = db()->prepare("UPDATE clients SET client_name=?, company_name=?, mobile=?, alt_mobiles=?, email=?, state=?, city=?, plan=?, assigned_user_id=?, portal_userid=?, portal_password=?, updated_at=? WHERE id=?");
+            $stmt->execute([
+                $data['client_name'], $data['company_name'], $data['mobile'], json_encode($data['alt_mobiles']), $data['email'],
+                $data['state'], $data['city'], $data['plan'], $data['assigned'],
+                $data['portal_userid'], $data['portal_pass'], now(), $id,
+            ]);
+        } else {
+            $stmt = db()->prepare("UPDATE clients SET client_name=?, company_name=?, mobile=?, email=?, state=?, city=?, plan=?, assigned_user_id=?, portal_userid=?, portal_password=?, updated_at=? WHERE id=?");
+            $stmt->execute([
+                $data['client_name'], $data['company_name'], $data['mobile'], $data['email'],
+                $data['state'], $data['city'], $data['plan'], $data['assigned'],
+                $data['portal_userid'], $data['portal_pass'], now(), $id,
+            ]);
+        }
         if ($histChanges) {
             log_edits('client', $id, $data['client_name'] . ' · ' . $data['company_name'], $histChanges, $id);
         }
@@ -284,6 +339,32 @@ if (is_post()) {
     }
 }
 
+/* ---------- CSV Export (clients.export) ---------- */
+if (q('export') === 'csv') {
+    if (!$canExport) deny_access('Export ki permission aapke paas nahi hai.');
+    [$exSql, $exArgs] = function_exists('rp_view_scope_sql') ? rp_view_scope_sql('c.assigned_user_id', 'clients.view_all') : ['1=1', []];
+    $exWhere = $exSql; $exParams = $exArgs;
+    $exQ = trim((string)q('q', ''));
+    if ($exQ !== '') {
+        $exWhere .= " AND (c.client_name LIKE ? OR c.company_name LIKE ? OR c.mobile LIKE ? OR c.email LIKE ?)";
+        $lk = '%' . $exQ . '%';
+        array_push($exParams, $lk, $lk, $lk, $lk);
+    }
+    $stmt = db()->prepare("SELECT c.*, u.username AS assigned_name FROM clients c LEFT JOIN users u ON u.id = c.assigned_user_id WHERE {$exWhere} ORDER BY c.created_at DESC");
+    $stmt->execute($exParams);
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="clients-' . date('Ymd-His') . '.csv"');
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+    fputcsv($out, ['Client Name', 'Company', 'Mobile', 'Extra Mobiles', 'Email', 'State', 'City', 'Plan', 'Status', 'Assigned To', 'Created']);
+    foreach ($stmt->fetchAll() as $r) {
+        $alts = function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($r) : [];
+        fputcsv($out, [$r['client_name'], $r['company_name'], $r['mobile'], implode(', ', $alts), $r['email'], $r['state'], $r['city'], $r['plan'], $r['status'], $r['assigned_name'] ?? '', substr((string)($r['created_at'] ?? ''), 0, 10)]);
+    }
+    fclose($out);
+    exit;
+}
+
 /* =========================================================
    Listing / filters
    ========================================================= */
@@ -308,9 +389,16 @@ $perPage = 10;
 $where = [];
 $args = [];
 if ($q !== '') {
-    $where[] = "(c.client_name LIKE ? OR c.company_name LIKE ? OR c.mobile LIKE ? OR c.email LIKE ? OR c.portal_userid LIKE ?)";
-    $like = '%' . $q . '%';
-    array_push($args, $like, $like, $like, $like, $like);
+    $hasAltColS = in_array('alt_mobiles', db_table_columns('clients'), true);
+    if ($hasAltColS) {
+        $where[] = "(c.client_name LIKE ? OR c.company_name LIKE ? OR c.mobile LIKE ? OR c.alt_mobiles LIKE ? OR c.email LIKE ? OR c.portal_userid LIKE ?)";
+        $like = '%' . $q . '%';
+        array_push($args, $like, $like, $like, $like, $like, $like);
+    } else {
+        $where[] = "(c.client_name LIKE ? OR c.company_name LIKE ? OR c.mobile LIKE ? OR c.email LIKE ? OR c.portal_userid LIKE ?)";
+        $like = '%' . $q . '%';
+        array_push($args, $like, $like, $like, $like, $like);
+    }
 }
 if ($statusFilter !== '') {
     $where[] = "c.status = ?";
@@ -453,6 +541,7 @@ if ($openEditId && $canEdit) {
                 'assigned_name' => '',
                 'portal_userid' => (string)($oldData['portal_userid'] ?? $ec['portal_userid']),
                 'portal_password' => (string)($oldData['portal_pass'] ?? $ec['portal_password']),
+                'alt_mobiles' => isset($oldData['alt_mobiles']) && is_array($oldData['alt_mobiles']) ? $oldData['alt_mobiles'] : (function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($ec) : []),
             ];
         } else {
             $prefill = [
@@ -461,6 +550,7 @@ if ($openEditId && $canEdit) {
                 'plan' => $ec['plan'], 'assigned' => $ec['assigned_user_id'],
                 'assigned_name' => '',
                 'portal_userid' => $ec['portal_userid'], 'portal_password' => $ec['portal_password'],
+            'alt_mobiles' => function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($ec) : [],
             ];
         }
     }
@@ -486,6 +576,9 @@ require __DIR__ . '/../partials/header.php';
     </div>
     <?php if ($canEdit): ?>
       <a class="btn btn-ghost" href="<?= e(url('import')) ?>"><?= icon('upload', 16) ?> Bulk Import</a>
+    <?php endif; ?>
+    <?php if ($canExport): ?>
+    <a class="btn btn-ghost" href="<?= e(url('clients', ['export' => 'csv'])) ?>"><?= icon('download', 15) ?> Export CSV</a>
     <?php endif; ?>
     <?php if ($canCreate): ?>
     <button class="btn btn-primary" type="button" data-modal-open="addClientModal"><?= icon('plus', 16) ?> Add Client</button>
@@ -640,7 +733,7 @@ require __DIR__ . '/../partials/header.php';
                 <?php else: ?><span class="text-muted">—</span><?php endif; ?>
               </td>
             <?php endif; ?>
-            <td class="nowrap"><?= e($c['mobile']) ?></td>
+            <td class="nowrap"><?= e($c['mobile']) ?><?php $cAlts = function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($c) : []; if ($cAlts): ?> <span class="badge blue" title="Extra numbers: <?= e(implode(', ', $cAlts)) ?>" style="cursor:help">+<?= count($cAlts) ?></span><?php endif; ?></td>
             <td class="text-muted nowrap"><?= e(fmt_date($c['created_at'])) ?></td>
             <td>
               <div class="actions">
@@ -653,6 +746,7 @@ require __DIR__ . '/../partials/header.php';
                       'plan' => $c['plan'], 'assigned' => $c['assigned_user_id'],
                       'assigned_name' => $c['assigned_name'],
                       'portal_userid' => $c['portal_userid'], 'portal_password' => $c['portal_password'],
+                      'alt_mobiles' => function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($c) : [],
                     ], JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'><?= icon('edit', 15) ?></button>
                 <?php endif; ?>
                 <?php if ($canDelete): ?>
@@ -690,9 +784,12 @@ require __DIR__ . '/../partials/header.php';
               <?php else: ?>
                 <h4>Ye number <?= $showOwner ? e($ow['username']) . ' ke paas hai' : 'CRM me already hai' ?></h4>
                 <p style="margin-bottom:6px">
-                  Client: <b><?= e($mc['client_name']) ?></b> (#<?= (int)$mc['id'] ?>)
-                  <?= $showOwner && !$mask ? '<br>Owner: <b>' . e($ow['username']) . '</b> · ' . e(rp_role_label($ow['role'])) : '' ?>
-                  <?php if (!$showOwner && setting('rp_dup_mask_owner', '0') === '1'): ?><br><span class="text-xs text-muted">Owner ka naam chhupa hua hai.</span><?php endif; ?>
+                  <?php /* Scope ke bahar ke client ka naam/ID bilkul na dikhe — sirf "number taken" info (API mask jaisa hi standard). */ ?>
+                  <?php if ($showOwner && !$mask): ?>
+                    Owner: <b><?= e($ow['username']) ?></b> · <?= e(rp_role_label($ow['role'])) ?>
+                  <?php elseif ($mask): ?>
+                    <span class="text-xs text-muted">Owner ka naam chhupa hua hai.</span>
+                  <?php endif; ?>
                 </p>
                 <p class="text-xs text-muted">Ek mobile number poore CRM me sirf ek baar add ho sakta hai — duplicate se bachne ke liye.</p>
               <?php endif; ?>
@@ -757,6 +854,19 @@ require __DIR__ . '/../partials/header.php';
                    data-mobile-check="1">
             <span class="hint">Only numbers · 10 digits · <b>poore CRM me ek hi baar</b></span>
             <div id="addMobileMsg" class="mt-2" style="font-size:12.5px"></div>
+          </div>
+          <div class="field full">
+            <label class="label">Extra Mobile Numbers <span class="text-xs text-muted">(optional — is client ke aur numbers, max 5)</span></label>
+            <div data-alt-list>
+              <?php foreach ((array)($oldData['alt_mobiles'] ?? []) as $av): ?>
+              <div class="alt-row" style="display:flex;gap:8px;margin-bottom:8px">
+                <input class="input" name="alt_mobile[]" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" placeholder="10 digit extra number" value="<?= e($av) ?>">
+                <button class="icon-btn" type="button" data-alt-remove title="Hatayein"><?= icon('x', 14) ?></button>
+              </div>
+              <?php endforeach; ?>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" data-alt-add><?= icon('plus', 13) ?> Ek aur number add karein</button>
+            <span class="hint">Ye numbers bhi poore CRM me sirf ek baar add ho sakte hain.</span>
           </div>
           <div class="field">
             <label class="label">Email <span class="text-xs text-muted">(optional)</span></label>
@@ -862,6 +972,12 @@ require __DIR__ . '/../partials/header.php';
             <label class="label">Mobile No. <span class="req">*</span></label>
             <input class="input" name="mobile" id="edMobile" required pattern="[6-9][0-9]{9}" maxlength="10" inputmode="numeric">
           </div>
+          <div class="field full">
+            <label class="label">Extra Mobile Numbers <span class="text-xs text-muted">(optional, max 5)</span></label>
+            <div id="edAltList" data-alt-list></div>
+            <button class="btn btn-ghost btn-sm" type="button" data-alt-add><?= icon('plus', 13) ?> Ek aur number add karein</button>
+            <span class="hint">Ye numbers bhi poore CRM me sirf ek baar add ho sakte hain.</span>
+          </div>
           <div class="field">
             <label class="label">Email <span class="text-xs text-muted">(optional)</span></label>
             <input class="input" type="email" name="email" id="edEmail">
@@ -921,11 +1037,43 @@ $inlineScript = "
 (function(){
   if (" . ($openAdd ? 'true' : 'false') . " && window.rpModal && document.getElementById('addClientModal')) window.rpModal.open('addClientModal');
 
+  function rpAltRow(val) {
+    var d = document.createElement('div');
+    d.className = 'alt-row'; d.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
+    var inp = document.createElement('input');
+    inp.className = 'input'; inp.name = 'alt_mobile[]'; inp.type = 'text'; inp.inputMode = 'numeric';
+    inp.maxLength = 10; inp.placeholder = '10 digit extra number'; inp.value = val || '';
+    inp.setAttribute('pattern', '[6-9][0-9]{9}');
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'icon-btn'; btn.title = 'Hatayein';
+    btn.setAttribute('data-alt-remove', '1'); btn.textContent = '\u2715';
+    d.appendChild(inp); d.appendChild(btn);
+    return d;
+  }
+  document.addEventListener('click', function(ev) {
+    var t = ev.target;
+    var add = t.closest ? t.closest('[data-alt-add]') : null;
+    var rem = t.closest ? t.closest('[data-alt-remove]') : null;
+    if (add) {
+      var scope = add.closest('.modal') || document;
+      var list = scope.querySelector('[data-alt-list]');
+      if (list && list.querySelectorAll('.alt-row').length < 5) list.appendChild(rpAltRow(''));
+    } else if (rem) {
+      var row = rem.closest('.alt-row');
+      if (row) row.remove();
+    }
+  });
+
   function fillEdit(d) {
     document.getElementById('editId').value = d.id;
     document.getElementById('edClientName').value = d.client_name;
     document.getElementById('edCompany').value = d.company_name;
     document.getElementById('edMobile').value = d.mobile;
+    var edAlt = document.getElementById('edAltList');
+    if (edAlt) {
+      edAlt.innerHTML = '';
+      (d.alt_mobiles || []).forEach(function(v) { edAlt.appendChild(rpAltRow(v)); });
+    }
     document.getElementById('edEmail').value = d.email;
     document.getElementById('edPlan').value = d.plan;
     var assignEl = document.getElementById('edAssigned');

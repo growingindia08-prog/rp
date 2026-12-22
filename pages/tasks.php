@@ -10,6 +10,7 @@ if (setting('rp_tasks_enabled', '1') !== '1') {
 }
 $me = current_user();
 $adminPower = rp_role_has_admin_power();
+$canTasksManage = can('tasks.manage');   // doosron ke tasks edit/delete (Admin ko hamesha)
 $myId = (int)$me['id'];
 $scopeIds = function_exists('rp_view_scope_ids') ? rp_view_scope_ids('tasks.view_all') : rp_scope_user_ids();          // v2.4 PDF scope ([] = sab)
 
@@ -40,7 +41,7 @@ if (is_post()) {
         if ($id > 0) {
             $old = null;
             $st = db()->prepare("SELECT * FROM tasks WHERE id = ?"); $st->execute([$id]); $old = $st->fetch() ?: null;
-            if ($old && !$adminPower && (int)$old['assigned_by'] !== $myId) {
+            if ($old && !$canTasksManage && (int)$old['assigned_by'] !== $myId) {
                 deny_access('Ye task aapne assign nahi kiya — edit nahi kar sakte.');
             }
             db()->prepare("UPDATE tasks SET title=?, details=?, assigned_to=?, priority=?, due_date=?, due_time=?, client_id=?, team_id=?, updated_at=? WHERE id=?")
@@ -66,7 +67,7 @@ if (is_post()) {
         $stmt = db()->prepare("SELECT * FROM tasks WHERE id = ?"); $stmt->execute([$id]);
         $t = $stmt->fetch() ?: null;
         if (!$t) { flash('error', 'Task nahi mila.'); redirect('tasks'); }
-        if (!$adminPower && (int)$t['assigned_to'] !== $myId && (int)$t['assigned_by'] !== $myId) {
+        if (!$canTasksManage && (int)$t['assigned_to'] !== $myId && (int)$t['assigned_by'] !== $myId) {
             deny_access('Ye task aapka nahi hai.');
         }
         db()->prepare("UPDATE tasks SET status=?, completed_at=?, updated_at=? WHERE id=?")
@@ -81,7 +82,7 @@ if (is_post()) {
         $stmt = db()->prepare("SELECT * FROM tasks WHERE id = ?"); $stmt->execute([$id]);
         $t = $stmt->fetch() ?: null;
         if (!$t) { flash('error', 'Task nahi mila.'); redirect('tasks'); }
-        if (!$adminPower && (int)$t['assigned_by'] !== $myId) deny_access('Ye task aap delete nahi kar sakte.');
+        if (!$canTasksManage && (int)$t['assigned_by'] !== $myId) deny_access('Ye task aap delete nahi kar sakte.');
         if (function_exists('rb_push')) rb_push('task', $id, (string)$t['title'], ['task' => $t], 'Task · ' . (string)$t['status']);
         db()->prepare("DELETE FROM tasks WHERE id = ?")->execute([$id]);
         audit_log('task_deleted', 'id=' . $id);
@@ -227,7 +228,10 @@ require __DIR__ . '/../partials/header.php';
             <?php else: ?><span class="text-muted text-xs">—</span><?php endif; ?>
           </td>
           <td><span class="role-pill <?= e($prioTone) ?>"><?= e($t['priority']) ?></span></td>
+          <?php $tCanStatus = $canTasksManage || (int)$t['assigned_to'] === $myId || (int)$t['assigned_by'] === $myId; ?>
+          <?php $tCanEdit = $canTasksManage || (int)$t['assigned_by'] === $myId; ?>
           <td>
+            <?php if ($tCanStatus): ?>
             <form method="post" style="display:inline">
               <?= csrf_field() ?>
               <input type="hidden" name="action" value="task_status">
@@ -238,8 +242,10 @@ require __DIR__ . '/../partials/header.php';
                 <?php endforeach; ?>
               </select>
             </form>
+            <?php else: ?><span class="text-xs text-muted"><?= e($t['status']) ?></span><?php endif; ?>
           </td>
           <td>
+            <?php if ($tCanEdit): ?>
             <div class="row" style="gap:2px">
               <button class="icon-btn" type="button" title="Edit"
                 onclick='rpTaskEdit(<?= json_encode(['id'=>(int)$t['id'],'title'=>$t['title'],'details'=>$t['details'],'assigned_to'=>(int)$t['assigned_to'],'priority'=>$t['priority'],'due_date'=>(string)$t['due_date'],'due_time'=>substr((string)$t['due_time'],0,5),'client_id'=>(int)$t['client_id']], JSON_UNESCAPED_UNICODE) ?>)'><?= icon('edit', 13) ?></button>
@@ -250,6 +256,7 @@ require __DIR__ . '/../partials/header.php';
                 <button class="icon-btn" type="submit" style="color:var(--red)"><?= icon('trash', 13) ?></button>
               </form>
             </div>
+            <?php endif; ?>
           </td>
         </tr>
       <?php endforeach; ?>

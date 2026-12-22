@@ -15,6 +15,15 @@ if (!is_logged_in() || !current_user()) {
 $action = trim((string)($_POST['action'] ?? ($_GET['action'] ?? '')));
 $me = current_user();
 
+// TL sirf apni team se chat kar sakta hai (PDF scope) — api par bhi guard
+function rp_chat_peer_allowed($peerId, $me): bool
+{
+    if ((string)($me['role'] ?? '') !== 'Team Leader') return true;
+    if (!function_exists('rp_view_scope_ids')) return true;
+    $ids = rp_view_scope_ids('users.view', $me);
+    return !$ids || in_array((int)$peerId, $ids, true);
+}
+
 function json_out(array $payload, int $code = 200): void
 {
     http_response_code($code);
@@ -44,6 +53,7 @@ switch ($action) {
         $peerId = (int)q('user', '0');
         $after = (int)q('after', '0');
         if (!find_user($peerId)) json_out(['ok' => false, 'error' => 'User not found'], 404);
+        if (!rp_chat_peer_allowed($peerId, $me)) json_out(['ok' => false, 'error' => 'Aap sirf apni team se chat kar sakte hain'], 403);
 
         db()->prepare("UPDATE chats SET is_read = 1 WHERE sender_id = ? AND receiver_id = ? AND is_read = 0")
             ->execute([$peerId, $me['id']]);
@@ -60,6 +70,7 @@ switch ($action) {
         $peerId = post_int('user_id');
         $text = trim((string)($_POST['message'] ?? ''));
         if (!find_user($peerId)) json_out(['ok' => false, 'error' => 'User not found'], 404);
+        if (!rp_chat_peer_allowed($peerId, $me)) json_out(['ok' => false, 'error' => 'Aap sirf apni team se chat kar sakte hain'], 403);
         if ($peerId === (int)$me['id']) json_out(['ok' => false, 'error' => 'Khud ko message nahi bhej sakte'], 422);
         if ($text === '' || mb_strlen($text) > 2000) json_out(['ok' => false, 'error' => 'Message 1–2000 characters ka hona chahiye'], 422);
 

@@ -654,6 +654,13 @@ function ensure_v24(): void
         }
     } catch (Throwable $e) { error_log('[RP-CRM] v24 photo: ' . $e->getMessage()); }
 
+    // Client ke extra mobile numbers (PDF v2.4+): alt_mobiles = JSON array
+    try {
+        if (!in_array('alt_mobiles', db_table_columns('clients'), true)) {
+            db()->exec("ALTER TABLE clients ADD COLUMN alt_mobiles TEXT");
+        }
+    } catch (Throwable $e) { error_log('[RP-CRM] v24 alt_mobiles: ' . $e->getMessage()); }
+
     try { if (setting('v24_ready', '0') === '1') return; } catch (Throwable $e) { return; }
 
     $mysql = db_driver() === 'mysql';
@@ -1156,14 +1163,19 @@ function rb_restore(int $id, int $actorId): array
                         implode(',', array_fill(0, count($collIds), '?')) . ")")
                         ->execute(array_merge([$cid], $collIds));
                 }
-                // v2.3: mobile lock registry wapas register karo
+                // v2.3: mobile lock registry wapas register karo (primary + extra numbers)
                 try {
-                    if (function_exists('rp_register_mobile') && !empty($client['mobile'])) {
+                    if (!empty($client['mobile'])) {
                         $mob = preg_replace('/\D/', '', (string)$client['mobile']);
                         if ($mob !== '') {
                             $pdo->prepare("DELETE FROM mobile_registry WHERE mobile = ? AND client_id = 0")->execute([$mob]);
                         }
-                        rp_register_mobile((string)$client['mobile'], $cid, (int)($client['assigned_user_id'] ?? 0));
+                        if (function_exists('rp_sync_client_mobiles')) {
+                            $alts = function_exists('rp_client_alt_mobiles') ? rp_client_alt_mobiles($client) : [];
+                            rp_sync_client_mobiles($cid, (string)$client['mobile'], $alts, (int)($client['assigned_user_id'] ?? 0));
+                        } elseif (function_exists('rp_register_mobile')) {
+                            rp_register_mobile((string)$client['mobile'], $cid, (int)($client['assigned_user_id'] ?? 0));
+                        }
                     }
                 } catch (Throwable $e) {
                     error_log('[RP-CRM] registry restore: ' . $e->getMessage());

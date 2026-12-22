@@ -243,6 +243,19 @@ function rp_mobile_owner(string $mobile): array
     } catch (Throwable $e) {
         return $out;
     }
+    if (!$row) {
+        // Extra numbers (alt_mobiles JSON) me search karo
+        try {
+            if (in_array('alt_mobiles', db_table_columns('clients'), true)) {
+                $stmt = db()->prepare("SELECT c.*, u.username AS owner_name, u.userid AS owner_userid, u.role AS owner_role
+                    FROM clients c LEFT JOIN users u ON u.id = c.assigned_user_id
+                    WHERE c.alt_mobiles LIKE ? ORDER BY c.id ASC LIMIT 1");
+                $stmt->execute(['%' . $m . '%']);
+                $row = $stmt->fetch() ?: null;
+                if ($row) $out['matched_alt'] = $m;
+            }
+        } catch (Throwable $e) { /* alts optional */ }
+    }
     if (!$row) return $out;
     $out['found'] = true;
     $out['client'] = $row;
@@ -280,11 +293,96 @@ function rp_mobile_lock_error(string $mobile, int $excludeClientId = 0): string
 
     $c = $hit['client'];
     $owner = rp_owner_label($hit['owner']);
-    $msg = 'Ye mobile number pehle se CRM me hai — client "' . $c['client_name'] . '" (#' . (int)$c['id'] . '), owner: ' . $owner . '. Ek number poore CRM me sirf ek baar add ho sakta hai.';
     if (setting('rp_show_owner_on_dupe', '1') !== '1') {
-        $msg = 'Ye mobile number pehle se CRM me hai. Dobara add nahi ho sakta.';
+        return 'Ye mobile number pehle se CRM me hai. Dobara add nahi ho sakta.';
     }
-    return $msg;
+    // Scope ke bahar ke client ka naam/ID mat dikhao — sirf owner info (masked per setting).
+    $canSee = function_exists('rp_can_see_user') && rp_can_see_user((int)($c['assigned_user_id'] ?? 0));
+    if ($canSee) {
+        return 'Ye mobile number pehle se CRM me hai — client "' . $c['client_name'] . '" (#' . (int)$c['id'] . '), owner: ' . $owner . '. Ek number poore CRM me sirf ek baar add ho sakta hai.';
+    }
+    return 'Ye mobile number pehle se CRM me hai — owner: ' . $owner . '. Ek number poore CRM me sirf ek baar add ho sakta hai.';
+}
+
+/**
+ * Client ke extra mobile numbers (alt_mobiles JSON column se).
+ * @return string[] sirf digits, primary se alag, duplicates hata kar
+ */
+function rp_client_alt_mobiles(array $client): array
+{
+    $raw = (string)($client['alt_mobiles'] ?? '');
+    if ($raw === '' || $raw === 'null') return [];
+    $list = json_decode($raw, true);
+    if (!is_array($list)) {
+        $list = array_map('trim', explode(',', $raw));
+    }
+    $primary = preg_replace('/\D/', '', (string)($client['mobile'] ?? ''));
+    $out = [];
+    foreach ($list as $v) {
+        $d = preg_replace('/\D/', '', (string)$v);
+        if ($d === '' || $d === $primary) continue;
+        if (!in_array($d, $out, true)) $out[] = $d;
+    }
+    return $out;
+}
+
+/**
+ * Form se aaye extra numbers ko saaf karo: digits only, primary/duplicates
+ * hata kar. Invalid format wale alag se error ke liye return hote hain.
+ * @return array{clean:string[], invalid:string[]}
+ */
+function rp_normalize_alt_mobiles(array $raw, string $primary): array
+{
+    $primary = preg_replace('/\D/', '', $primary);
+    $clean = [];
+    $invalid = [];
+    foreach ($raw as $v) {
+        $d = preg_replace('/\D/', '', (string)$v);
+        if ($d === '') continue;
+        if ($d === $primary) continue;              // primary hi dobara dala — chhod do
+        if (!preg_match('/^[6-9][0-9]{9}$/', $d)) { $invalid[] = $d; continue; }
+        if (!in_array($d, $clean, true)) $clean[] = $d;
+    }
+    return ['clean' => $clean, 'invalid' => $invalid];
+}
+
+/**
+ * Extra number pehle se kisi aur client ke paas hai to error message
+ * (primary lock jaisa hi global rule). '' = OK.
+ */
+function rp_alt_mobile_error(array $alts, int $excludeClientId = 0): string
+{
+    if (!rp_global_mobile_lock()) return '';
+    foreach ($alts as $alt) {
+        $hit = rp_mobile_owner($alt);
+        if (!$hit['found']) continue;
+        if ($excludeClientId > 0 && (int)$hit['client']['id'] === $excludeClientId) continue;
+        $c = $hit['client'];
+        $owner = rp_owner_label($hit['owner']);
+        if (setting('rp_show_owner_on_dupe', '1') !== '1') {
+            return 'Extra number ' . $alt . ' pehle se CRM me hai. Dobara add nahi ho sakta.';
+        }
+        $canSee = function_exists('rp_can_see_user') && rp_can_see_user((int)($c['assigned_user_id'] ?? 0));
+        if ($canSee) {
+            return 'Extra number ' . $alt . ' pehle se CRM me hai — client "' . $c['client_name'] . '" (#' . (int)$c['id'] . '), owner: ' . $owner . '. Ek number poore CRM me sirf ek baar add ho sakta hai.';
+        }
+        return 'Extra number ' . $alt . ' pehle se CRM me hai — owner: ' . $owner . '. Ek number poore CRM me sirf ek baar add ho sakta hai.';
+    }
+    return '';
+}
+
+/** Primary + extra numbers registry me sync karo (purane extras hatate hue) */
+function rp_sync_client_mobiles(int $clientId, string $primary, array $alts, int $userId): void
+{
+    if (!function_exists('rp_register_mobile')) return;
+    $all = array_values(array_unique(array_merge([preg_replace('/\D/', '', $primary)], $alts)));
+    $all = array_values(array_filter($all, fn($m) => $m !== ''));
+    try {
+        db()->prepare("DELETE FROM mobile_registry WHERE client_id = ?")->execute([$clientId]);
+    } catch (Throwable $e) {}
+    foreach ($all as $m) {
+        rp_register_mobile($m, $clientId, $userId);
+    }
 }
 
 /** Naya client banate waqt registry me lock karo */
@@ -293,10 +391,13 @@ function rp_register_mobile(string $mobile, int $clientId, int $userId): void
     $m = preg_replace('/\D/', '', $mobile);
     if ($m === '') return;
     try {
-        $stmt = db()->prepare("INSERT INTO mobile_registry (mobile, client_id, user_id, note, created_at)
-            VALUES (?,?,?,'',?)
-            ON DUPLICATE KEY UPDATE client_id = IF(client_id = 0, VALUES(client_id), client_id)");
-        if (db_driver() !== 'mysql') {
+        // Driver pehle check karo — galat dialect ka prepare SQLite par throw karke
+        // poora insert hi uda deta tha (registry khaali reh gayi thi).
+        if (db_driver() === 'mysql') {
+            $stmt = db()->prepare("INSERT INTO mobile_registry (mobile, client_id, user_id, note, created_at)
+                VALUES (?,?,?,'',?)
+                ON DUPLICATE KEY UPDATE client_id = IF(client_id = 0, VALUES(client_id), client_id)");
+        } else {
             $stmt = db()->prepare("INSERT OR IGNORE INTO mobile_registry (mobile, client_id, user_id, note, created_at) VALUES (?,?,?,'',?)");
         }
         $stmt->execute([$m, $clientId, $userId, now()]);

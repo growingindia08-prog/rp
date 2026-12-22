@@ -13,7 +13,7 @@ if (!can('clients.import')) {
     flash('error', 'Bulk import sirf Admin aur Editor ke liye hai.');
     redirect('dashboard');
 }
-$canAssignOthers = can('clients.assign') || (can('clients.edit') && can_view_all_clients());
+$canAssignOthers = can('clients.assign');
 require_once __DIR__ . '/../includes/excel.php';
 $MAX_ROWS = 2000;
 $MAX_BYTES = 8 * 1024 * 1024; // 8 MB

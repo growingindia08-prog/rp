@@ -196,9 +196,9 @@ function perm_definitions(): array
                     'r' => ['Manager'=>1,'Technical'=>1,'HR'=>1,'Team Leader'=>1,'Team Member'=>0],
                 ],
                 'tasks.manage' => [
-                    'label' => 'Tasks banayein / status badlein',
-                    'desc'  => 'Task assign karna aur apne tasks ka status update karna.',
-                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>1,'Team Leader'=>1,'Team Member'=>1],
+                    'label' => 'Sabke tasks manage karein',
+                    'desc'  => 'Doosre users ke tasks ka status badalna, edit/delete karna. (Apne tasks sab update kar sakte hain — ye uske liye nahi hai.)',
+                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>0,'Team Member'=>0],
                 ],
             ],
         ],
