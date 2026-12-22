@@ -82,17 +82,10 @@ try {
 
 $notifCount = $unreadChats + count($todayEvents) + $myNotifUnread;
 
-// Chat drawer users (PDF v2.4: Team Leader ko sirf apni team dikhe)
+// Chat drawer users (har user har user se chat kar sakta hai)
 try {
     $drawerSql = "SELECT * FROM users WHERE id <> ?";
     $drawerArgs = [(int)$me['id']];
-    if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
-        $dIds = rp_view_scope_ids('users.view', $me);
-        if ($dIds) {
-            $drawerSql .= " AND id IN (" . implode(',', array_fill(0, count($dIds), '?')) . ")";
-            foreach ($dIds as $v) $drawerArgs[] = $v;
-        }
-    }
     $stmt = db()->prepare($drawerSql . " ORDER BY status = 'Active' DESC, username ASC");
     $stmt->execute($drawerArgs);
     $chatUsers = $stmt->fetchAll();

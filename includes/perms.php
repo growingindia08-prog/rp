@@ -172,8 +172,13 @@ function perm_definitions(): array
                 ],
                 'chats.delete' => [
                     'label' => 'Kisi ka bhi message delete karein',
-                    'desc'  => 'Doosre user ka message hatana. Apna message edit/delete sab kar sakte hain (page rule).',
+                    'desc'  => 'Doosre user ka bheja hua message hatana (moderation). Apna message delete karne ki setting isse alag hai — neeche wali.',
                     'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>0,'Team Member'=>0],
+                ],
+                'chats.delete_own' => [
+                    'label' => 'Apna chat message delete karein',
+                    'desc'  => 'Khud bheja hua message delete karna. OFF karne par us role ke users apne messages bhi delete nahi kar payenge.',
+                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>1,'Team Leader'=>1,'Team Member'=>1],
                 ],
                 'chats.groups' => [
                     'label' => 'Group chat banayein / manage karein',

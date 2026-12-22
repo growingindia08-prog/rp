@@ -5,20 +5,8 @@ $canGroups = can('chats.groups');
 $groupsOn = chat_groups_enabled();
 $allUsers = [];
 try {
-    // PDF v2.4: Team Leader chat list me sirf apni team
-    if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
-        $tlIds = rp_view_scope_ids('users.view', $me);
-        if ($tlIds) {
-            $ph = implode(',', array_fill(0, count($tlIds), '?'));
-            $st = db()->prepare("SELECT id, username, role, status FROM users WHERE id IN ({$ph}) ORDER BY status = 'Active' DESC, username ASC");
-            $st->execute($tlIds);
-            $allUsers = $st->fetchAll();
-        } else {
-            $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
-        }
-    } else {
-        $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
-    }
+    // Har user har user se chat kar sakta hai — poori company list
+    $allUsers = db()->query("SELECT id, username, role, status FROM users ORDER BY status = 'Active' DESC, username ASC")->fetchAll();
 } catch (Throwable $e) {}
 
 /* ---------- Group actions (Admin / chats.groups) ---------- */
@@ -91,23 +79,8 @@ $stmt = db()->prepare("SELECT u.*,
         (SELECT COUNT(*) FROM chats c WHERE c.sender_id = u.id AND c.receiver_id = ? AND c.is_read = 0 AND COALESCE(c.group_id,0) = 0) AS unread
     FROM users u WHERE u.id <> ?
     ORDER BY (last_at IS NULL) ASC, last_at DESC, u.username ASC");
-$convArgs = [(int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id']];
-// PDF v2.4: TL ki conversation list me sirf team (direct URL se bhi guard neeche hai)
-$tlConvIds = [];
-if (($me['role'] ?? '') === 'Team Leader' && function_exists('rp_view_scope_ids')) {
-    $tlConvIds = rp_view_scope_ids('users.view', $me);
-}
-if ($tlConvIds) {
-    $stmt = db()->prepare("SELECT u.*,
-        (SELECT c.message FROM chats c WHERE ((c.sender_id = u.id AND c.receiver_id = ?) OR (c.sender_id = ? AND c.receiver_id = u.id)) AND COALESCE(c.group_id,0) = 0 ORDER BY c.id DESC LIMIT 1) AS last_message,
-        (SELECT c.created_at FROM chats c WHERE ((c.sender_id = u.id AND c.receiver_id = ?) OR (c.sender_id = ? AND c.receiver_id = u.id)) AND COALESCE(c.group_id,0) = 0 ORDER BY c.id DESC LIMIT 1) AS last_at,
-        (SELECT COUNT(*) FROM chats c WHERE c.sender_id = u.id AND c.receiver_id = ? AND c.is_read = 0 AND COALESCE(c.group_id,0) = 0) AS unread
-        FROM users u WHERE u.id <> ? AND u.id IN (" . implode(',', array_fill(0, count($tlConvIds), '?')) . ")
-        ORDER BY (last_at IS NULL) ASC, last_at DESC, u.username ASC");
-    $stmt->execute(array_merge($convArgs, [(int)$me['id']], $tlConvIds));
-} else {
-    $stmt->execute(array_merge($convArgs, [(int)$me['id']]));
-}
+// Har user har user se chat kar sakta hai — conversation list me sab users
+$stmt->execute([(int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id'], (int)$me['id']]);
 $conversationUsers = $stmt->fetchAll();
 
 $groups = $groupsOn ? chat_groups_of((int)$me['id'], $canGroups) : [];
@@ -126,9 +99,6 @@ if (!$groupView && !$peerId && $conversationUsers) {
     $peerId = (int)$conversationUsers[0]['id'];
 }
 $peer = (!$groupView && $peerId) ? find_user($peerId) : null;
-if ($peer && ($me['role'] ?? '') === 'Team Leader' && $tlConvIds && !in_array((int)$peer['id'], $tlConvIds, true)) {
-    $peer = null; $peerId = 0;   // TL sirf team se chat karega (PDF scope)
-}
 if (!$groupView && $peerId && (!$peer || $peerId === (int)$me['id'])) {
     $peerId = 0;
     $peer = null;
@@ -268,7 +238,7 @@ require __DIR__ . '/../partials/header.php';
         <?php endif; ?>
       </div>
 
-      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>">
+      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>" data-can-delete-own="<?= can('chats.delete_own') ? 1 : 0 ?>">
         <?php if (!$messages): ?>
           <div class="chat-empty"><div>
             <div class="es-icon" style="margin:0 auto 12px"><?= icon('users', 24) ?></div>
@@ -290,10 +260,11 @@ require __DIR__ . '/../partials/header.php';
             <?php endif; ?>
             <div class="bubble"><?= e($m['message']) ?></div>
             <div class="msg-meta"><?= e(date('h:i A', strtotime($m['created_at']))) ?><?= (int)$m['sender_id'] === (int)$me['id'] ? ' · Sent' : '' ?></div>
-            <?php if ((int)$m['sender_id'] === (int)$me['id'] || can('chats.delete')): ?>
+            <?php $isMine = (int)$m['sender_id'] === (int)$me['id']; $showDel = $isMine ? can('chats.delete_own') : can('chats.delete'); ?>
+            <?php if ($isMine || $showDel): ?>
             <div class="msg-tools">
-              <?php if ((int)$m['sender_id'] === (int)$me['id']): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
-              <button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button>
+              <?php if ($isMine): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
+              <?php if ($showDel): ?><button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button><?php endif; ?>
             </div>
             <?php endif; ?>
           </div>
@@ -334,7 +305,7 @@ require __DIR__ . '/../partials/header.php';
         <?php endif; ?>
       </div>
 
-      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>">
+      <div class="chat-messages" id="chatMessages" data-can-delete="<?= can('chats.delete') ? 1 : 0 ?>" data-can-delete-own="<?= can('chats.delete_own') ? 1 : 0 ?>">
         <?php if (!$messages): ?>
           <div class="chat-empty"><div>
             <div class="es-icon" style="margin:0 auto 12px"><?= icon('chat', 24) ?></div>
@@ -352,10 +323,11 @@ require __DIR__ . '/../partials/header.php';
           <div class="msg <?= (int)$m['sender_id'] === (int)$me['id'] ? 'me' : '' ?>" id="msg-<?= (int)$m['id'] ?>">
             <div class="bubble"><?= e($m['message']) ?></div>
             <div class="msg-meta"><?= e(date('h:i A', strtotime($m['created_at']))) ?><?= (int)$m['sender_id'] === (int)$me['id'] ? ' · Sent' : '' ?></div>
-            <?php if ((int)$m['sender_id'] === (int)$me['id'] || can('chats.delete')): ?>
+            <?php $isMine = (int)$m['sender_id'] === (int)$me['id']; $showDel = $isMine ? can('chats.delete_own') : can('chats.delete'); ?>
+            <?php if ($isMine || $showDel): ?>
             <div class="msg-tools">
-              <?php if ((int)$m['sender_id'] === (int)$me['id']): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
-              <button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button>
+              <?php if ($isMine): ?><button type="button" class="icon-btn btn-sm chat-edit-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Edit message"><?= icon('edit', 12) ?></button><?php endif; ?>
+              <?php if ($showDel): ?><button type="button" class="icon-btn btn-sm chat-del-btn" data-msg-id="<?= (int)$m['id'] ?>" title="Delete message"><?= icon('trash', 12) ?></button><?php endif; ?>
             </div>
             <?php endif; ?>
           </div>
