@@ -1364,7 +1364,8 @@ function coll_can_edit(array $row): bool
     return can('collections.edit');
 }
 
-/** Collection row delete allowed? (paisa ka record — strict) */
+/** Collection row delete allowed? (paisa ka record — strict)
+ *  Alag setting `collections.delete` + sirf khud banayi entry (Admin ke alawa). */
 function coll_can_delete(array $row): bool
 {
     $me = current_user();
@@ -1372,7 +1373,7 @@ function coll_can_delete(array $row): bool
     if (is_admin()) return true;
     if (coll_edit_scope() === 'nobody') return false;
     // Non-admin sirf wahi entry delete kar sakta hai jo usne khud banayi ho
-    return can('collections.edit') && (int)($row['created_by'] ?? 0) === (int)$me['id'];
+    return can('collections.delete') && (int)($row['created_by'] ?? 0) === (int)$me['id'];
 }
 
 /* ==================================================================

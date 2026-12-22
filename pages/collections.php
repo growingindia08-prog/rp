@@ -6,7 +6,7 @@ $canViewAll = can('collections.view_all') || (($me['role'] ?? '') === 'Team Lead
 $collScopeIds = function_exists('rp_scope_user_ids') ? rp_scope_user_ids() : [];
 $scopeWhere = '';
 $scopeArgs = [];
-$canManage = can('collections.edit');       // edit / delete
+$canManage = can('collections.edit');       // (delete alag setting: collections.delete, coll_can_delete me)
 $canAdd = can('collections.create');
 $canForOthers = can('collections.for_others');   // brought by = kisi aur ke naam par entry
 $canExport = can('clients.export');

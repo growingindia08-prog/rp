@@ -52,6 +52,16 @@ function perm_definitions(): array
                     'desc'  => 'Client profile par naya status + remark likhna. (HR View-Only hai isliye OFF.)',
                     'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>1,'Team Member'=>1],
                 ],
+                'clients.remarks_edit' => [
+                    'label' => 'Remark edit karein',
+                    'desc'  => 'Pehle se likha hua remark/status badalna. (Delete isse alag setting hai — neeche wali.)',
+                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>1,'Team Member'=>0],
+                ],
+                'clients.remarks_delete' => [
+                    'label' => 'Remark delete karein',
+                    'desc'  => 'Pehle se likha hua remark (aur uska follow-up) permanently hatana. Team Leader ke liye OFF.',
+                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>0,'Team Member'=>0],
+                ],
                 'clients.import' => [
                     'label' => 'Bulk import (Excel / CSV)',
                     'desc'  => 'Ek saath bahut se clients upload karna. Sirf Admin/Manager/Technical.',
@@ -85,9 +95,14 @@ function perm_definitions(): array
                     'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>1,'Team Member'=>1],
                 ],
                 'collections.edit' => [
-                    'label' => 'Collection edit / delete karein',
-                    'desc'  => 'Purani payment entry badalna. Edit scope Settings → Collections me set hota hai.',
+                    'label' => 'Collection edit karein',
+                    'desc'  => 'Purani payment entry badalna. Edit scope Settings → Collections me set hota hai. (Delete isse alag setting hai — neeche wali.)',
                     'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>1,'Team Member'=>0],
+                ],
+                'collections.delete' => [
+                    'label' => 'Collection delete karein',
+                    'desc'  => 'Payment entry delete karna (Recycle Bin me jayegi). Team Leader ke liye OFF — sirf khud banayi entry delete hogi.',
+                    'r' => ['Manager'=>1,'Technical'=>1,'HR'=>0,'Team Leader'=>0,'Team Member'=>0],
                 ],
                 'collections.for_others' => [
                     'label' => 'Kisi aur ke naam par collection add karein',

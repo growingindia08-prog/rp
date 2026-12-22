@@ -15,6 +15,8 @@ $assigned = $client['assigned_user_id'] ? find_user((int)$client['assigned_user_
 $statuses = status_list();
 $canRemark = can_add_remark_for($client);
 $canEdit = can_edit_records();
+$canRemarkEdit = can('clients.remarks_edit');      // purana remark edit (alag setting)
+$canRemarkDelete = can('clients.remarks_delete');  // remark delete (alag setting, TL OFF by default)
 $finalStatus = final_status_name();
 $statusLocked = client_lock_active($client);      // Completed = final (scope + admin unlock respect)
 $adminOverride = is_admin() && final_admin_unlock() && !empty($client['status_unlocked']);
@@ -85,8 +87,8 @@ if (is_post() && post_str('action') === 'add_remark') {
 
 /* ---------- Edit remark / status ---------- */
 if (is_post() && post_str('action') === 'edit_remark') {
-    if (!$canEdit) {
-        flash('error', 'Status/remark edit karne ki permission sirf Admin aur Editor ke paas hai.');
+    if (!$canRemarkEdit) {
+        flash('error', 'Remark edit karne ki permission aapke paas nahi hai. (Settings → Access & Roles me Admin set karta hai.)');
         redirect_to(url('client', ['id' => $id]));
     }
     $remarkId = post_int('remark_id');
@@ -177,8 +179,8 @@ if (is_post() && post_str('action') === 'relock_status') {
 
 /* ---------- Delete client ---------- */
 if (is_post() && post_str('action') === 'delete_remark') {
-    if (!$canEdit) {
-        flash('error', 'Remark delete karne ki permission sirf clients edit walo ko hai.');
+    if (!$canRemarkDelete) {
+        flash('error', 'Remark delete karne ki permission aapke paas nahi hai. (Settings → Access & Roles me Admin set karta hai.)');
         redirect_to(url('client', ['id' => $id]));
     }
     $remarkId = post_int('remark_id');
@@ -488,7 +490,8 @@ require __DIR__ . '/../partials/header.php';
                     <span class="remark-tools">
                       <?php if (remark_is_final($r) && !$adminOverride): ?>
                         <span class="badge amber" title="<?= e($finalStatus) ?> lock — edit nahi ho sakta"><?= icon('lock', 10) ?> Locked</span>
-                      <?php elseif ($canEdit): ?>
+                      <?php else: ?>
+                        <?php if ($canRemarkEdit): ?>
                         <button class="btn btn-ghost btn-xs remark-edit"
                                 type="button"
                                 data-remark='<?= e(json_encode([
@@ -499,12 +502,15 @@ require __DIR__ . '/../partials/header.php';
                                     'time' => substr((string)$r['remark_time'], 0, 5),
                                 ], JSON_UNESCAPED_UNICODE)) ?>'
                                 title="Is status/remark ko edit karein"><?= icon('edit', 12) ?> Edit</button>
+                        <?php endif; ?>
+                        <?php if ($canRemarkDelete): ?>
                         <form method="post" data-confirm="Ye remark delete kar dein? Follow-up bhi iske saath hat jayega." style="display:inline">
                           <?= csrf_field() ?>
                           <input type="hidden" name="action" value="delete_remark">
                           <input type="hidden" name="remark_id" value="<?= (int)$r['id'] ?>">
                           <button class="btn btn-ghost btn-xs" type="submit" style="color:var(--red)" title="Remark delete karein"><?= icon('trash', 12) ?> Delete</button>
                         </form>
+                        <?php endif; ?>
                       <?php endif; ?>
                     </span>
                   </div>
@@ -692,7 +698,7 @@ require __DIR__ . '/../partials/header.php';
 <?php endif; ?>
 
 <!-- ================= Edit Status / Remark Modal ================= -->
-<?php if ($canEdit): ?>
+<?php if ($canRemarkEdit): ?>
 <div class="modal-backdrop" id="editRemarkModal">
   <div class="modal">
     <form method="post">
@@ -751,7 +757,7 @@ require __DIR__ . '/../partials/header.php';
 </div>
 <?php endif; ?>
 
-<?php if ($canEdit): ?>
+<?php if ($canRemarkEdit): ?>
 <?php
 $inlineScript = "
 (function(){
